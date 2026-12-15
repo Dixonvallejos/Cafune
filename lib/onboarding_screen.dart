@@ -1,11 +1,11 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:camera/camera.dart';
-import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 import 'home_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -23,19 +23,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   static const Color _coral = Color(0xFFFF8A8A);
   static const Color _textoOscuro = Color(0xFF333333);
 
-  // Controladores de texto
   final _nombreController = TextEditingController();
   final _anioNacimientoController = TextEditingController();
   final _bioController = TextEditingController();
   final _ubicacionController = TextEditingController();
 
-  // Variables de selección
   String? _generoSeleccionado;
   String? _orientacionSeleccionada;
   String? _buscaSeleccionado;
   String? _intencionSeleccionada;
 
-  // Intereses
   final Map<String, List<String>> _categoriasIntereses = {
     'Deportes': ['Fútbol', 'Artes Marciales', 'Boxeo', 'Gimnasio', 'Ciclismo', 'Running'],
     'Música': ['Pop', 'Rock', 'Reggaeton', 'Indie', 'Clásica', 'Jazz'],
@@ -43,21 +40,121 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     'Animales': ['Perros', 'Gatos', 'Aves', 'Animales Exóticos'],
   };
   final List<String> _interesesSeleccionados = [];
-  
-  bool _estaVerificado = false;
+
   String? _fechaNacimiento;
 
-  // Variables para las fotos
   final ImagePicker _picker = ImagePicker();
   final List<XFile> _fotosSeleccionadas = [];
+
+  // Variables para el autocompletado
+  List<Map<String, String>> _sugerenciasUbicacion = [];
+  bool _buscandoUbicacion = false;
+  Timer? _debounce;
+
+  // ── Buscar ubicaciones (autocompletado) ──
+  Future<void> _buscarUbicaciones(String query) async {
+    if (query.trim().length < 3) {
+      setState(() => _sugerenciasUbicacion = []);
+      return;
+    }
+
+    setState(() => _buscandoUbicacion = true);
+
+    try {
+      final url = Uri.parse(
+        'https://nominatim.openstreetmap.org/search?format=json&q=${Uri.encodeComponent(query)}&countrycodes=ar&limit=6&addressdetails=1',
+      );
+      final response = await http.get(url, headers: {
+        'User-Agent': 'CafuneApp/1.0 (contacto@cafune.app)',
+      });
+
+      if (response.statusCode == 200) {
+        final List data = jsonDecode(response.body);
+        final List<Map<String, String>> resultados = [];
+
+        for (final item in data) {
+          final address = item['address'];
+          if (address == null) continue;
+
+          final ciudad = address['city'] ?? address['town'] ?? address['village'] ?? address['state'] ?? '';
+          final provincia = address['state'] ?? '';
+          final barrio = address['suburb'] ?? address['neighbourhood'] ?? address['city_district'] ?? '';
+
+          // Evitamos duplicados si ya lo tenemos
+          String nombreMostrado;
+          if (barrio.isNotEmpty && ciudad.isNotEmpty) {
+            nombreMostrado = '$barrio, $ciudad';
+          } else if (ciudad.isNotEmpty) {
+            nombreMostrado = ciudad;
+          } else {
+            nombreMostrado = item['display_name'] ?? '';
+          }
+
+          // Solo agregamos si no está repetido
+          if (!resultados.any((r) => r['nombre'] == nombreMostrado)) {
+            resultados.add({
+              'nombre': nombreMostrado,
+              'provincia': provincia,
+              'ciudad': ciudad,
+              'barrio': barrio,
+            });
+          }
+        }
+
+        if (mounted) {
+          setState(() => _sugerenciasUbicacion = resultados);
+        }
+      }
+    } catch (e) {
+      debugPrint('Error buscando ubicaciones: $e');
+    }
+
+    if (mounted) {
+      setState(() => _buscandoUbicacion = false);
+    }
+  }
+
+  // ── Debounce para no saturar la API ──
+  void _onUbicacionChanged(String value) {
+    if (_debounce?.isActive ?? false) _debounce!.cancel();
+    _debounce = Timer(const Duration(milliseconds: 600), () {
+      _buscarUbicaciones(value);
+    });
+  }
+
+  // ── Geocodificación inversa (GPS → nombre) ──
+  Future<String> _obtenerNombreUbicacion(double lat, double lng) async {
+    try {
+      final url = Uri.parse(
+        'https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lng&zoom=14&addressdetails=1',
+      );
+      final response = await http.get(url, headers: {
+        'User-Agent': 'CafuneApp/1.0 (contacto@cafune.app)',
+      });
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final address = data['address'];
+        if (address != null) {
+          final barrio = address['suburb'] ?? address['neighbourhood'] ?? address['city_district'];
+          final ciudad = address['city'] ?? address['town'] ?? address['village'] ?? address['state'];
+          if (barrio != null && ciudad != null) {
+            return '$barrio, $ciudad';
+          } else if (ciudad != null) {
+            return ciudad;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error geocodificación: $e');
+    }
+    return '$lat, $lng';
+  }
 
   Future<void> _seleccionarFoto() async {
     try {
       final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
       if (image != null) {
-        setState(() {
-          _fotosSeleccionadas.add(image);
-        });
+        setState(() => _fotosSeleccionadas.add(image));
       }
     } catch (e) {
       if (mounted) {
@@ -77,12 +174,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _mostrarError('Por favor, selecciona tu fecha de nacimiento');
       return;
     }
-    if (_pasoActual == 5 && _intencionSeleccionada == null) {
-      _mostrarError('Por favor, selecciona qué estás buscando');
+    if (_pasoActual == 4 && _ubicacionController.text.isEmpty) {
+      _mostrarError('Por favor, selecciona tu ubicación');
       return;
     }
-    if (_pasoActual == 6 && !_estaVerificado) {
-      _mostrarError('Debes verificar tu rostro para continuar');
+    if (_pasoActual == 5 && _intencionSeleccionada == null) {
+      _mostrarError('Por favor, selecciona qué estás buscando');
       return;
     }
     if (_pasoActual == 6 && _fotosSeleccionadas.isEmpty) {
@@ -116,6 +213,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         curve: Curves.easeInOut,
       );
     }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _pageController.dispose();
+    _nombreController.dispose();
+    _anioNacimientoController.dispose();
+    _bioController.dispose();
+    _ubicacionController.dispose();
+    super.dispose();
   }
 
   @override
@@ -157,7 +265,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 _pantallaIntereses(),
                 _pantallaUbicacion(),
                 _pantallaIntenciones(),
-                _pantallaFotosYVerificacion(),
+                _pantallaFotos(),
               ],
             ),
           ),
@@ -351,22 +459,131 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   // ─────────────────────────────────────────────
-  // PASO 5
+  // PASO 5: UBICACIÓN CON AUTOCOMPLETADO
   // ─────────────────────────────────────────────
   Widget _pantallaUbicacion() {
     return _construirPagina(
       titulo: 'Ubicación',
-      subtitulo: 'Usamos esto para mostrarte personas cerca.',
+      subtitulo: 'Escribe tu ciudad o barrio y elige una sugerencia.',
       contenido: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _inputTexto('Escribe tu ciudad o barrio', _ubicacionController),
-          const SizedBox(height: 20),
+          // Campo de búsqueda
+          TextField(
+            controller: _ubicacionController,
+            onChanged: _onUbicacionChanged,
+            decoration: InputDecoration(
+              hintText: 'Ej: Palermo, Buenos Aires',
+              prefixIcon: const Icon(Icons.search, color: Colors.grey),
+              suffixIcon: _buscandoUbicacion
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: _coral),
+                      ),
+                    )
+                  : null,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+              filled: true,
+              fillColor: Colors.grey.shade50,
+              contentPadding: const EdgeInsets.all(20),
+            ),
+          ),
+          
+          // Lista de sugerencias
+          if (_sugerenciasUbicacion.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 8),
+              constraints: const BoxConstraints(maxHeight: 250),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.grey.shade200),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _sugerenciasUbicacion.length,
+                itemBuilder: (context, index) {
+                  final sug = _sugerenciasUbicacion[index];
+                  return ListTile(
+                    leading: const Icon(Icons.location_on_outlined, color: _coral),
+                    title: Text(sug['nombre'] ?? '', style: const TextStyle(fontWeight: FontWeight.w500)),
+                    subtitle: sug['provincia']!.isNotEmpty
+                        ? Text(sug['provincia']!, style: TextStyle(color: Colors.grey.shade600, fontSize: 12))
+                        : null,
+                    onTap: () {
+                      setState(() {
+                        _ubicacionController.text = sug['nombre'] ?? '';
+                        _sugerenciasUbicacion = [];
+                      });
+                      FocusScope.of(context).unfocus();
+                    },
+                  );
+                },
+              ),
+            ),
+
+          const SizedBox(height: 24),
+
+          // Botón de GPS
           InkWell(
-            onTap: () {
-              setState(() => _ubicacionController.text = 'Palermo, Buenos Aires');
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Ubicación detectada por GPS')),
-              );
+            onTap: () async {
+              LocationPermission permission = await Geolocator.checkPermission();
+              if (permission == LocationPermission.denied) {
+                permission = await Geolocator.requestPermission();
+              }
+              if (permission == LocationPermission.denied ||
+                  permission == LocationPermission.deniedForever) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Permiso de ubicación denegado. Puedes escribir tu barrio manualmente.'),
+                      backgroundColor: Colors.orange,
+                    ),
+                  );
+                }
+                return;
+              }
+
+              try {
+                final Position position = await Geolocator.getCurrentPosition(
+                  desiredAccuracy: LocationAccuracy.high,
+                  timeLimit: const Duration(seconds: 10),
+                );
+                
+                final nombreUbicacion = await _obtenerNombreUbicacion(position.latitude, position.longitude);
+                
+                if (mounted) {
+                  setState(() {
+                    _ubicacionController.text = nombreUbicacion;
+                    _sugerenciasUbicacion = [];
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Ubicación detectada: $nombreUbicacion'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('No se pudo obtener la ubicación: $e'),
+                      backgroundColor: Colors.redAccent,
+                    ),
+                  );
+                }
+              }
             },
             borderRadius: BorderRadius.circular(16),
             child: Container(
@@ -382,12 +599,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   children: [
                     Icon(Icons.my_location, size: 40, color: _coral),
                     SizedBox(height: 8),
-                    Text('Usar mi ubicación actual', style: TextStyle(color: _coral, fontWeight: FontWeight.bold)),
+                    Text(
+                      'Usar mi ubicación actual',
+                      style: TextStyle(color: _coral, fontWeight: FontWeight.bold),
+                    ),
                   ],
                 ),
               ),
             ),
-          )
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Escribe tu ciudad o barrio arriba y elige una sugerencia, o usa tu GPS.',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+            textAlign: TextAlign.center,
+          ),
         ],
       ),
     );
@@ -428,12 +654,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   // ─────────────────────────────────────────────
-  // PASO 7
+  // PASO 7: SOLO FOTOS
   // ─────────────────────────────────────────────
-  Widget _pantallaFotosYVerificacion() {
+  Widget _pantallaFotos() {
     return _construirPagina(
-      titulo: 'Fotos y Seguridad',
-      subtitulo: 'Sube fotos claras y verifica tu identidad.',
+      titulo: 'Tus fotos',
+      subtitulo: 'Sube al menos una foto para tu perfil.',
       contenido: Column(
         children: [
           GridView.builder(
@@ -493,64 +719,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 );
               }
             },
-          ),
-          const SizedBox(height: 32),
-          
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: _estaVerificado ? Colors.green.shade50 : Colors.blue.shade50,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: _estaVerificado ? Colors.green.shade200 : Colors.blue.shade200),
-            ),
-            child: Column(
-              children: [
-                Icon(
-                  _estaVerificado ? Icons.verified_user : Icons.face_retouching_natural,
-                  size: 48,
-                  color: _estaVerificado ? Colors.green : Colors.blue,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _estaVerificado ? '¡Usuario Verificado!' : 'Verificación Facial',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: _estaVerificado ? Colors.green.shade800 : Colors.blue.shade800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _estaVerificado
-                      ? 'Tu rostro ha sido validado. Tienes la insignia de confianza.'
-                      : 'Para evitar perfiles falsos, necesitamos verificar que eres real.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                ),
-                const SizedBox(height: 16),
-                if (!_estaVerificado)
-                  SizedBox(
-                    width: double.infinity,
-                    height: 45,
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final resultado = await Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (context) => const VerificacionFacialCircular()),
-                        );
-                        if (resultado == true) {
-                          setState(() => _estaVerificado = true);
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blueAccent,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      child: const Text('Iniciar Verificación', style: TextStyle(color: Colors.white)),
-                    ),
-                  )
-              ],
-            ),
           ),
         ],
       ),
@@ -642,339 +810,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ],
         ),
       ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────
-// PANTALLA DE VERIFICACIÓN FACIAL REAL (4 LADOS)
-// ─────────────────────────────────────────────
-class VerificacionFacialCircular extends StatefulWidget {
-  const VerificacionFacialCircular({super.key});
-
-  @override
-  State<VerificacionFacialCircular> createState() => _VerificacionFacialCircularState();
-}
-
-class _VerificacionFacialCircularState extends State<VerificacionFacialCircular> {
-  CameraController? _cameraController;
-  FaceDetector? _faceDetector;
-  bool _isInitializing = true;
-  String? _errorMessage;
-
-  int _direccionActual = 0; 
-  bool _verificacionCompletada = false;
-  bool _procesandoFrame = false;
-
-  final List<Map<String, dynamic>> _direcciones = [
-    {'nombre': 'Arriba', 'icono': Icons.arrow_upward, 'angulo': 'Y'},
-    {'nombre': 'Derecha', 'icono': Icons.arrow_forward, 'angulo': 'X'},
-    {'nombre': 'Abajo', 'icono': Icons.arrow_downward, 'angulo': 'Y'},
-    {'nombre': 'Izquierda', 'icono': Icons.arrow_back, 'angulo': 'X'},
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _iniciarCamara();
-  }
-
-  Future<void> _iniciarCamara() async {
-    if (kIsWeb) {
-      setState(() {
-        _errorMessage = 'La verificación facial con IA solo está disponible en la app móvil (Android/iOS).';
-        _isInitializing = false;
-      });
-      return;
-    }
-
-    try {
-      final cameras = await availableCameras();
-      if (cameras.isEmpty) {
-        setState(() {
-          _errorMessage = 'No se encontró ninguna cámara.';
-          _isInitializing = false;
-        });
-        return;
-      }
-
-      final frontCamera = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras.first,
-      );
-
-      _cameraController = CameraController(
-        frontCamera,
-        ResolutionPreset.medium,
-        enableAudio: false,
-        imageFormatGroup: ImageFormatGroup.nv21, 
-      );
-      
-      await _cameraController!.initialize();
-      
-      _faceDetector = FaceDetector(
-        options: FaceDetectorOptions(
-          enableTracking: false,
-          performanceMode: FaceDetectorMode.fast,
-        ),
-      );
-
-      _cameraController!.startImageStream(_procesarImagen);
-
-      setState(() => _isInitializing = false);
-    } catch (e) {
-      setState(() {
-        _errorMessage = 'Error al iniciar cámara: $e';
-        _isInitializing = false;
-      });
-    }
-  }
-
-  Future<void> _procesarImagen(CameraImage image) async {
-    if (_procesandoFrame || _faceDetector == null || _verificacionCompletada) {
-      return;
-    }
-    _procesandoFrame = true;
-
-    try {
-      final inputImage = _convertirImagen(image);
-      if (inputImage == null) {
-        _procesandoFrame = false;
-        return;
-      }
-
-      final faces = await _faceDetector!.processImage(inputImage);
-
-      if (faces.isNotEmpty) {
-        final face = faces.first;
-        final rotY = face.headEulerAngleY ?? 0; 
-        final rotX = face.headEulerAngleX ?? 0; 
-
-        bool movimientoCorrecto = false;
-
-        switch (_direccionActual) {
-          case 0: // Arriba
-            if (rotX < -15) {
-              movimientoCorrecto = true; 
-            }
-            break;
-          case 1: // Derecha (según la cámara)
-            if (rotY < -15) {
-              movimientoCorrecto = true;
-            }
-            break;
-          case 2: // Abajo
-            if (rotX > 15) {
-              movimientoCorrecto = true;
-            }
-            break;
-          case 3: // Izquierda (según la cámara)
-            if (rotY > 15) {
-              movimientoCorrecto = true;
-            }
-            break;
-        }
-
-        if (movimientoCorrecto) {
-          if (_direccionActual < 3) {
-            setState(() => _direccionActual++);
-            await Future.delayed(const Duration(milliseconds: 500));
-          } else {
-            setState(() => _verificacionCompletada = true);
-            _cameraController?.stopImageStream();
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Error procesando rostro: $e');
-    }
-
-    _procesandoFrame = false;
-  }
-
-  InputImage? _convertirImagen(CameraImage image) {
-    if (_cameraController == null) {
-      return null;
-    }
-
-    final sensorOrientation = _cameraController!.description.sensorOrientation;
-    InputImageRotation? rotation;
-    
-    if (Platform.isAndroid) {
-      if (sensorOrientation == 90) {
-        rotation = InputImageRotation.rotation90deg;
-      } else if (sensorOrientation == 270) {
-        rotation = InputImageRotation.rotation270deg;
-      } else {
-        rotation = InputImageRotation.rotation0deg;
-      }
-    } else {
-      return null;
-    }
-
-    final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null || format != InputImageFormat.nv21) {
-      return null;
-    }
-
-    final plane = image.planes.first;
-    
-    return InputImage.fromBytes(
-      bytes: plane.bytes,
-      metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
-        format: format,
-        bytesPerRow: plane.bytesPerRow,
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _cameraController?.stopImageStream();
-    _cameraController?.dispose();
-    _faceDetector?.close();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_errorMessage != null) {
-      return Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.transparent, iconTheme: const IconThemeData(color: Colors.white)),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.error_outline, color: Colors.redAccent, size: 80),
-                const SizedBox(height: 16),
-                Text(_errorMessage!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 18)),
-                const SizedBox(height: 24),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Volver'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (_isInitializing || _cameraController == null) {
-      return const Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(child: CircularProgressIndicator(color: Colors.white)),
-      );
-    }
-
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
-      ),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          CameraPreview(_cameraController!),
-          Container(color: Colors.black.withValues(alpha: 0.5)),
-
-          Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  margin: const EdgeInsets.only(bottom: 20),
-                  child: Text(
-                    _verificacionCompletada 
-                      ? '¡Verificación exitosa!'
-                      : 'Mueve tu rostro hacia ${_direcciones[_direccionActual]['nombre']}',
-                    style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-
-                Container(
-                  width: 280,
-                  height: 280,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: _verificacionCompletada ? Colors.green : Colors.blueAccent,
-                      width: 4,
-                    ),
-                  ),
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        top: 10, left: 0, right: 0,
-                        child: _indicadorDireccion(_direcciones[0], _direccionActual == 0 || _verificacionCompletada),
-                      ),
-                      Positioned(
-                        right: 10, top: 0, bottom: 0,
-                        child: _indicadorDireccion(_direcciones[1], _direccionActual == 1 || _verificacionCompletada),
-                      ),
-                      Positioned(
-                        bottom: 10, left: 0, right: 0,
-                        child: _indicadorDireccion(_direcciones[2], _direccionActual == 2 || _verificacionCompletada),
-                      ),
-                      Positioned(
-                        left: 10, top: 0, bottom: 0,
-                        child: _indicadorDireccion(_direcciones[3], _direccionActual == 3 || _verificacionCompletada),
-                      ),
-                      
-                      Center(
-                        child: _verificacionCompletada
-                            ? const Icon(Icons.check, size: 100, color: Colors.green)
-                            : Icon(_direcciones[_direccionActual]['icono'], size: 60, color: Colors.white54),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 40),
-                
-                if (!_verificacionCompletada)
-                  TextButton(
-                    onPressed: () => setState(() => _verificacionCompletada = true),
-                    child: const Text('Saltar verificación (Modo Pruebas)', style: TextStyle(color: Colors.white54)),
-                  ),
-
-                if (_verificacionCompletada)
-                  ElevatedButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                    ),
-                    child: const Text('Continuar', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _indicadorDireccion(Map<String, dynamic> dir, bool activo) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: activo ? Colors.blueAccent : Colors.white24,
-        boxShadow: activo ? [const BoxShadow(color: Colors.blueAccent, blurRadius: 20)] : [],
-      ),
-      child: Icon(dir['icono'], color: Colors.white, size: 24),
     );
   }
 }
