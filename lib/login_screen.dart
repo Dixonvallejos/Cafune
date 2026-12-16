@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'services/api_service.dart';
 import 'onboarding_screen.dart';
+import 'home_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -14,14 +16,17 @@ class _LoginScreenState extends State<LoginScreen> {
   final _nameController = TextEditingController();
 
   bool _isLoading = false;
-  bool _esLogin = true; 
+  bool _esLogin = true;
 
   static const Color _coralSuave = Color(0xFFFF8A8A);
   static const Color _rosaMuyPalido = Color(0xFFFFF0F2);
   static const Color _textoOscuro = Color(0xFF333333);
 
-  void _procesarFormulario() {
-    if (_emailController.text.isEmpty || _passwordController.text.isEmpty || (!_esLogin && _nameController.text.isEmpty)) {
+  Future<void> _procesarFormulario() async {
+    // Validación
+    if (_emailController.text.isEmpty ||
+        _passwordController.text.isEmpty ||
+        (!_esLogin && _nameController.text.isEmpty)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Por favor, llena todos los campos')),
       );
@@ -30,15 +35,60 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() => _isLoading = true);
 
-    Future.delayed(const Duration(milliseconds: 1500), () {
+    try {
+      if (_esLogin) {
+        // ── LOGIN REAL ──
+        final data = await ApiService.login(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        );
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Bienvenido, ${data['usuario']?['nombre'] ?? ''}'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (context) => const HomeScreen()),
+          );
+        }
+      } else {
+        // ── REGISTRO REAL ──
+        // Nota: el backend requiere todos los campos, así que enviamos valores
+        // por defecto que luego se actualizan en el Onboarding.
+        await ApiService.registro(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+          nombre: _nameController.text.trim(),
+          fechaNacimiento: '2000-01-01',
+          genero: 'Otro',
+          orientacion: 'Heterosexual',
+          busca: 'Todos',
+        );
+
+        if (mounted) {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (context) => const OnboardingScreen()),
+          );
+        }
+      }
+    } catch (e) {
       if (mounted) {
-        setState(() => _isLoading = false);
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const OnboardingScreen()),
+        final msg = e.toString().replaceAll('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $msg'),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
-    });
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   @override
@@ -54,7 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [_rosaMuyPalido, Colors.white],
-                  stops: [0.0, 0.6], 
+                  stops: [0.0, 0.6],
                 ),
               ),
             ),
@@ -79,7 +129,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             color: _coralSuave.withValues(alpha: 0.2),
                             blurRadius: 20,
                             offset: const Offset(0, 10),
-                          )
+                          ),
                         ],
                       ),
                       child: const Center(
@@ -112,7 +162,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             color: Colors.black.withValues(alpha: 0.04),
                             blurRadius: 30,
                             offset: const Offset(0, 10),
-                          )
+                          ),
                         ],
                         border: Border.all(color: Colors.grey.shade100),
                       ),
@@ -158,7 +208,8 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               child: _isLoading
                                   ? const SizedBox(
-                                      width: 24, height: 24,
+                                      width: 24,
+                                      height: 24,
                                       child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                                     )
                                   : Text(
@@ -294,15 +345,15 @@ class _CorazonesFondoPainter extends CustomPainter {
       ..style = PaintingStyle.fill;
 
     final double espaciado = 80.0;
-    
+
     for (double y = 0; y < size.height; y += espaciado) {
       for (double x = 0; x < size.width; x += espaciado) {
         final double offsetX = (y ~/ espaciado) % 2 == 0 ? 0 : espaciado / 2;
         final centro = Offset(x + offsetX, y);
-        
+
         final camino = Path();
         final double tamano = 16;
-        
+
         camino.moveTo(centro.dx, centro.dy + tamano);
         camino.cubicTo(
           centro.dx - tamano * 2, centro.dy - tamano,

@@ -6,7 +6,7 @@ void main() => runApp(const MiApp());
 
 class MiApp extends StatelessWidget {
   const MiApp({super.key});
-  @override
+  @override 
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Cafune',

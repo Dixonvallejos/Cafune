@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'home_screen.dart';
+import 'services/api_service.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -32,6 +33,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   String? _orientacionSeleccionada;
   String? _buscaSeleccionado;
   String? _intencionSeleccionada;
+  String? _estadoCivilSeleccionado;
 
   final Map<String, List<String>> _categoriasIntereses = {
     'Deportes': ['Fútbol', 'Artes Marciales', 'Boxeo', 'Gimnasio', 'Ciclismo', 'Running'],
@@ -41,17 +43,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   };
   final List<String> _interesesSeleccionados = [];
 
+  DateTime? _fechaNacimientoCompleta;
   String? _fechaNacimiento;
 
   final ImagePicker _picker = ImagePicker();
   final List<XFile> _fotosSeleccionadas = [];
 
-  // Variables para el autocompletado
   List<Map<String, String>> _sugerenciasUbicacion = [];
   bool _buscandoUbicacion = false;
   Timer? _debounce;
+  bool _isLoading = false;
 
-  // ── Buscar ubicaciones (autocompletado) ──
   Future<void> _buscarUbicaciones(String query) async {
     if (query.trim().length < 3) {
       setState(() => _sugerenciasUbicacion = []);
@@ -80,7 +82,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           final provincia = address['state'] ?? '';
           final barrio = address['suburb'] ?? address['neighbourhood'] ?? address['city_district'] ?? '';
 
-          // Evitamos duplicados si ya lo tenemos
           String nombreMostrado;
           if (barrio.isNotEmpty && ciudad.isNotEmpty) {
             nombreMostrado = '$barrio, $ciudad';
@@ -90,7 +91,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             nombreMostrado = item['display_name'] ?? '';
           }
 
-          // Solo agregamos si no está repetido
           if (!resultados.any((r) => r['nombre'] == nombreMostrado)) {
             resultados.add({
               'nombre': nombreMostrado,
@@ -114,7 +114,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
-  // ── Debounce para no saturar la API ──
   void _onUbicacionChanged(String value) {
     if (_debounce?.isActive ?? false) _debounce!.cancel();
     _debounce = Timer(const Duration(milliseconds: 600), () {
@@ -122,7 +121,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     });
   }
 
-  // ── Geocodificación inversa (GPS → nombre) ──
   Future<String> _obtenerNombreUbicacion(double lat, double lng) async {
     try {
       final url = Uri.parse(
@@ -166,25 +164,69 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   void _siguientePaso() {
-    if (_pasoActual == 0 && _nombreController.text.isEmpty) {
-      _mostrarError('Por favor, escribe tu nombre');
-      return;
+    if (_pasoActual == 0) {
+      if (_nombreController.text.trim().isEmpty) {
+        _mostrarError('Por favor, escribe tu nombre');
+        return;
+      }
+      if (_fechaNacimiento == null) {
+        _mostrarError('Por favor, selecciona tu fecha de nacimiento');
+        return;
+      }
+      if (_generoSeleccionado == null) {
+        _mostrarError('Por favor, selecciona tu género');
+        return;
+      }
     }
-    if (_pasoActual == 0 && _fechaNacimiento == null) {
-      _mostrarError('Por favor, selecciona tu fecha de nacimiento');
-      return;
+
+    if (_pasoActual == 1) {
+      if (_orientacionSeleccionada == null) {
+        _mostrarError('Por favor, selecciona tu orientación sexual');
+        return;
+      }
+      if (_buscaSeleccionado == null) {
+        _mostrarError('Por favor, selecciona a quién buscas');
+        return;
+      }
     }
-    if (_pasoActual == 4 && _ubicacionController.text.isEmpty) {
-      _mostrarError('Por favor, selecciona tu ubicación');
-      return;
+
+    if (_pasoActual == 2) {
+      if (_bioController.text.trim().length < 20) {
+        _mostrarError('Escribe una biografía de al menos 20 caracteres');
+        return;
+      }
     }
-    if (_pasoActual == 5 && _intencionSeleccionada == null) {
-      _mostrarError('Por favor, selecciona qué estás buscando');
-      return;
+
+    if (_pasoActual == 3) {
+      if (_interesesSeleccionados.length < 2) {
+        _mostrarError('Selecciona al menos 2 intereses');
+        return;
+      }
     }
-    if (_pasoActual == 6 && _fotosSeleccionadas.isEmpty) {
-      _mostrarError('Sube al menos una foto para tu perfil');
-      return;
+
+    if (_pasoActual == 4) {
+      if (_ubicacionController.text.trim().isEmpty) {
+        _mostrarError('Por favor, selecciona tu ubicación');
+        return;
+      }
+    }
+
+    if (_pasoActual == 5) {
+      if (_intencionSeleccionada == null) {
+        _mostrarError('Por favor, selecciona qué estás buscando');
+        return;
+      }
+      if (_estadoCivilSeleccionado == null) {
+        _mostrarError('Por favor, selecciona tu estado civil');
+        return;
+      }
+    }
+
+    if (_pasoActual == 6) {
+      if (_fotosSeleccionadas.isEmpty) {
+        _mostrarError('Sube al menos una foto para tu perfil');
+        return;
+      }
     }
 
     if (_pasoActual < _totalPasos - 1) {
@@ -193,10 +235,52 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         curve: Curves.easeInOut,
       );
     } else {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const HomeScreen()),
-      );
+      _finalizarOnboarding();
+    }
+  }
+
+  Future<void> _finalizarOnboarding() async {
+    setState(() => _isLoading = true);
+
+    try {
+      String fechaFormateada = '2000-01-01';
+      if (_fechaNacimientoCompleta != null) {
+        fechaFormateada = '${_fechaNacimientoCompleta!.year.toString().padLeft(4, '0')}-'
+            '${_fechaNacimientoCompleta!.month.toString().padLeft(2, '0')}-'
+            '${_fechaNacimientoCompleta!.day.toString().padLeft(2, '0')}';
+      }
+
+      await ApiService.actualizarPerfil({
+        'nombre': _nombreController.text.trim(),
+        'biografia': _bioController.text.trim(),
+        'ubicacion_texto': _ubicacionController.text.trim(),
+        'genero': _generoSeleccionado ?? 'Otro',
+        'orientacion': _orientacionSeleccionada ?? 'Heterosexual',
+        'busca': _buscaSeleccionado ?? 'Todos',
+        'intencion': _intencionSeleccionada ?? 'amistad',
+        'fecha_nacimiento': fechaFormateada,
+        'estado_civil': _estadoCivilSeleccionado,
+        'intereses': _interesesSeleccionados,
+      });
+
+      for (int i = 0; i < _fotosSeleccionadas.length; i++) {
+        final foto = _fotosSeleccionadas[i];
+        final bytes = await foto.readAsBytes();
+        await ApiService.subirFoto(bytes, foto.name, esPerfil: i == 0);
+      }
+
+      if (mounted) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _mostrarError('Error al guardar tu perfil: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -236,7 +320,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         leading: _pasoActual > 0
             ? IconButton(
                 icon: const Icon(Icons.arrow_back_ios_new, color: _textoOscuro, size: 20),
-                onPressed: _pasoAnterior,
+                onPressed: _isLoading ? null : _pasoAnterior,
               )
             : null,
         title: Text(
@@ -275,17 +359,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               width: double.infinity,
               height: 55,
               child: ElevatedButton(
-                onPressed: _siguientePaso,
+                onPressed: _isLoading ? null : _siguientePaso,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _coral,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   elevation: 0,
                 ),
-                child: Text(
-                  _pasoActual == _totalPasos - 1 ? 'Finalizar y Entrar' : 'Siguiente',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
+                child: _isLoading
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      )
+                    : Text(
+                        _pasoActual == _totalPasos - 1 ? 'Finalizar y Entrar' : 'Siguiente',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
               ),
             ),
           )
@@ -294,9 +384,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  // ─────────────────────────────────────────────
-  // PASO 1
-  // ─────────────────────────────────────────────
   Widget _pantallaDatosBasicos() {
     return _construirPagina(
       titulo: 'Cuéntanos de ti',
@@ -323,6 +410,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               );
               if (picked != null) {
                 setState(() {
+                  _fechaNacimientoCompleta = picked;
                   _fechaNacimiento = '${picked.day}/${picked.month}/${picked.year}';
                   _anioNacimientoController.text = _fechaNacimiento!;
                 });
@@ -352,9 +440,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  // ─────────────────────────────────────────────
-  // PASO 2
-  // ─────────────────────────────────────────────
   Widget _pantallaOrientacion() {
     return _construirPagina(
       titulo: 'Tus preferencias',
@@ -399,18 +484,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget _pantallaBiografia() {
     return _construirPagina(
       titulo: 'Sobre ti',
-      subtitulo: 'Escribe algo que atrape a los demás.',
+      subtitulo: 'Escribe algo que atrape a los demás (mínimo 20 caracteres).',
       contenido: _inputTexto('Escribe tu biografía aquí...', _bioController, maxLines: 5),
     );
   }
 
-  // ─────────────────────────────────────────────
-  // PASO 4
-  // ─────────────────────────────────────────────
   Widget _pantallaIntereses() {
     return _construirPagina(
       titulo: 'Tus intereses',
-      subtitulo: 'Despliega las categorías y elige lo que más te guste.',
+      subtitulo: 'Despliega las categorías y elige al menos 2 que te gusten.',
       contenido: Column(
         children: _categoriasIntereses.keys.map((categoria) {
           return Container(
@@ -458,9 +540,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  // ─────────────────────────────────────────────
-  // PASO 5: UBICACIÓN CON AUTOCOMPLETADO
-  // ─────────────────────────────────────────────
   Widget _pantallaUbicacion() {
     return _construirPagina(
       titulo: 'Ubicación',
@@ -468,7 +547,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       contenido: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Campo de búsqueda
           TextField(
             controller: _ubicacionController,
             onChanged: _onUbicacionChanged,
@@ -492,7 +570,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ),
           ),
           
-          // Lista de sugerencias
           if (_sugerenciasUbicacion.isNotEmpty)
             Container(
               margin: const EdgeInsets.only(top: 8),
@@ -534,7 +611,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
           const SizedBox(height: 24),
 
-          // Botón de GPS
           InkWell(
             onTap: () async {
               LocationPermission permission = await Geolocator.checkPermission();
@@ -619,14 +695,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  // ─────────────────────────────────────────────
-  // PASO 6
-  // ─────────────────────────────────────────────
   Widget _pantallaIntenciones() {
     return _construirPagina(
       titulo: '¿Qué buscas?',
       subtitulo: 'Sé honesto, ayuda a filtrar mejor.',
       contenido: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _botonOpcionSeleccionable(
             titulo: 'Relación seria', 
@@ -648,14 +722,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             subtitulo: 'Ampliar mi círculo social',
             valor: 'amistad',
           ),
+          const SizedBox(height: 32),
+          const Text('Estado civil', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: ['Soltero/a', 'En pareja', 'Casado/a', 'Divorciado/a', 'Viudo/a', 'Prefiero no decirlo'].map((e) {
+              return ChoiceChip(
+                label: Text(e),
+                selected: _estadoCivilSeleccionado == e,
+                onSelected: (val) => setState(() => _estadoCivilSeleccionado = e),
+                selectedColor: _coral.withValues(alpha: 0.2),
+                labelStyle: TextStyle(color: _estadoCivilSeleccionado == e ? _coral : _textoOscuro),
+              );
+            }).toList(),
+          ),
         ],
       ),
     );
   }
 
-  // ─────────────────────────────────────────────
-  // PASO 7: SOLO FOTOS
-  // ─────────────────────────────────────────────
   Widget _pantallaFotos() {
     return _construirPagina(
       titulo: 'Tus fotos',
@@ -725,9 +812,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  // ─────────────────────────────────────────────
-  // WIDGETS DE APOYO
-  // ─────────────────────────────────────────────
   Widget _construirPagina({required String titulo, required String subtitulo, required Widget contenido}) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24.0),
