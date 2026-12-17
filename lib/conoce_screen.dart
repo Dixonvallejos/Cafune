@@ -1,110 +1,97 @@
 import 'package:flutter/material.dart';
+import 'services/api_service.dart';
 
 class ConoceScreen extends StatefulWidget {
   const ConoceScreen({super.key});
-
   @override
   State<ConoceScreen> createState() => _ConoceScreenState();
 }
 
 class _ConoceScreenState extends State<ConoceScreen> {
-  // Datos de prueba para simular usuarios
-  final List<Map<String, dynamic>> _usuarios = [
-    {
-      'nombre': 'Laura',
-      'edad': 28,
-      'distancia': 'A 2 km',
-      'foto': 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=800',
-      'intereses': ['🎵 Música', '🐕 Perros', '✈️ Viajes'],
-    },
-    {
-      'nombre': 'Sofía',
-      'edad': 25,
-      'distancia': 'A 5 km',
-      'foto': 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=800',
-      'intereses': ['📚 Lectura', '🍳 Cocina', '🎨 Arte'],
-    },
-    {
-      'nombre': 'Martina',
-      'edad': 31,
-      'distancia': 'A 1 km',
-      'foto': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800',
-      'intereses': ['🏃 Fitness', '🎵 Música'],
-    },
-  ];
-
+  List<dynamic> _candidatos = [];
   int _indiceActual = 0;
-  int _corazones = 12;
-  static const int _corazonesMax = 15;
+  bool _cargando = true;
+  int _corazones = 15;
 
-  static const Color _coralSuave = Color(0xFFFF8A8A);
+  static const String _fotoDefault = 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
 
-  void _darLike() {
-    if (_corazones <= 0) {
-      _mostrarSinCorazones();
-      return;
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final candidatos = await ApiService.obtenerCandidatos();
+      final perfil = await ApiService.obtenerPerfil();
+      if (mounted) {
+        setState(() {
+          _candidatos = candidatos;
+          _corazones = perfil['corazones'] ?? 15;
+          _cargando = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _cargando = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
     }
-    setState(() {
-      _corazones--;
-      _indiceActual++;
-    });
+  }
+
+  Future<void> _darLike() async {
+    if (_indiceActual >= _candidatos.length) return;
+    final candidato = _candidatos[_indiceActual];
+    try {
+      final res = await ApiService.darLike(int.parse(candidato['id'].toString()));
+      if (res['es_match'] == true) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('¡Match con ${candidato['nombre']}! 🎉'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      }
+      setState(() {
+        _corazones--;
+        _indiceActual++;
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
   }
 
   void _rechazar() {
-    setState(() {
-      _indiceActual++;
-    });
+    setState(() => _indiceActual++);
   }
 
-  void _mostrarSinCorazones() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.favorite_border, size: 60, color: _coralSuave),
-            const SizedBox(height: 16),
-            const Text('Te quedaste sin corazones', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            const Text(
-              'Se regeneran con el tiempo o consigue Love Pass 🔴',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(context),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _coralSuave,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                ),
-                child: const Text('Entendido'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  String _simboloGenero(String? genero) {
+    switch (genero) {
+      case 'Hombre': return '♂';
+      case 'Mujer': return '♀';
+      case 'No binario': return '⚧';
+      default: return '○';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final hayUsuarios = _indiceActual < _usuarios.length;
+    if (_cargando) return const Center(child: CircularProgressIndicator());
+
+    final hayUsuarios = _indiceActual < _candidatos.length;
 
     return SafeArea(
       child: Column(
         children: [
-          // Header con corazones
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 20, 24, 10),
             child: Row(
@@ -112,21 +99,24 @@ class _ConoceScreenState extends State<ConoceScreen> {
               children: [
                 const Text(
                   'Conoce gente',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Color(0xFF333333)),
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   decoration: BoxDecoration(
-                    color: _coralSuave.withValues(alpha: 0.1),
+                    color: const Color(0xFFFF8A8A).withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.favorite, color: _coralSuave, size: 18),
+                      const Icon(Icons.favorite, color: Color(0xFFFF8A8A), size: 18),
                       const SizedBox(width: 6),
                       Text(
-                        '$_corazones/$_corazonesMax',
-                        style: const TextStyle(color: _coralSuave, fontWeight: FontWeight.bold),
+                        '$_corazones',
+                        style: const TextStyle(
+                          color: Color(0xFFFF8A8A),
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ],
                   ),
@@ -134,23 +124,27 @@ class _ConoceScreenState extends State<ConoceScreen> {
               ],
             ),
           ),
-
-          // Área de la tarjeta
           Expanded(
             child: hayUsuarios
-                ? _construirTarjeta(_usuarios[_indiceActual])
-                : _construirEstadoVacio(),
+                ? _tarjeta(_candidatos[_indiceActual])
+                : _estadoVacio(),
           ),
-
-          // Botones de acción
           if (hayUsuarios)
             Padding(
-              padding: const EdgeInsets.only(bottom: 30, top: 16),
+              padding: const EdgeInsets.all(24),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  _botonAccion(Icons.close_rounded, Colors.grey.shade400, _rechazar),
-                  _botonAccion(Icons.favorite_rounded, _coralSuave, _darLike, esGrande: true),
+                  FloatingActionButton(
+                    onPressed: _rechazar,
+                    backgroundColor: Colors.grey,
+                    child: const Icon(Icons.close),
+                  ),
+                  FloatingActionButton(
+                    onPressed: _darLike,
+                    backgroundColor: const Color(0xFFFF8A8A),
+                    child: const Icon(Icons.favorite),
+                  ),
                 ],
               ),
             ),
@@ -159,16 +153,25 @@ class _ConoceScreenState extends State<ConoceScreen> {
     );
   }
 
-  Widget _construirTarjeta(Map<String, dynamic> usuario) {
+  Widget _tarjeta(dynamic u) {
+    final fotoUrl = u['foto_principal'] != null
+        ? 'http://192.168.59.200:3000${u['foto_principal']}'
+        : _fotoDefault;
+    final intereses = (u['intereses'] as List?) ?? [];
+    final interesesEnComun = u['intereses_en_comun'] != null
+        ? int.tryParse(u['intereses_en_comun'].toString()) ?? 0
+        : 0;
+    final simbolo = _simboloGenero(u['genero']);
+
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 24),
+      margin: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(30),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.1),
+            color: Colors.black.withValues(alpha: 0.12),
             blurRadius: 20,
-            offset: const Offset(0, 10),
+            offset: const Offset(0, 8),
           ),
         ],
       ),
@@ -177,72 +180,125 @@ class _ConoceScreenState extends State<ConoceScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Foto de fondo
-            Image.network(usuario['foto'], fit: BoxFit.cover),
-            
-            // Degradado oscuro para legibilidad
+            Image.network(fotoUrl, fit: BoxFit.cover),
             Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black.withValues(alpha: 0.8)],
-                    stops: const [0.5, 1.0],
+                    colors: [Colors.transparent, Colors.black.withValues(alpha: 0.85)],
+                    stops: const [0.3, 1.0],
                   ),
                 ),
               ),
             ),
-
-            // Info del usuario
             Positioned(
               left: 24,
               right: 24,
-              bottom: 30,
+              bottom: 24,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
                     children: [
                       Text(
-                        usuario['nombre'],
-                        style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold),
+                        '$simbolo ${u['nombre'] ?? 'Sin nombre'}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        '${usuario['edad']}',
-                        style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w300),
-                      ),
+                      if (u['edad'] != null)
+                        Text(
+                          '${u['edad']}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w300,
+                          ),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      const Icon(Icons.location_on, color: Colors.white70, size: 16),
-                      const SizedBox(width: 4),
-                      Text(usuario['distancia'], style: const TextStyle(color: Colors.white70, fontSize: 15)),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('✨ Tenéis en común:', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                  if (u['ubicacion_texto'] != null) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        const Icon(Icons.location_on, color: Colors.white70, size: 16),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${u['ubicacion_texto']}',
+                          style: const TextStyle(color: Colors.white70, fontSize: 14),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (u['biografia'] != null && u['biografia'].toString().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '${u['biografia']}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: (usuario['intereses'] as List<String>).map((interes) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
-                        ),
-                        child: Text(interes, style: const TextStyle(color: Colors.white, fontSize: 13)),
-                      );
-                    }).toList(),
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (u['genero'] != null) _chipInfo('${u['genero']}'),
+                      if (u['orientacion'] != null) _chipInfo('${u['orientacion']}'),
+                      if (u['intencion'] != null) _chipInfo('${u['intencion']}'),
+                      if (u['estado_civil'] != null) _chipInfo('${u['estado_civil']}'),
+                    ],
                   ),
+                  if (interesesEnComun > 0) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF8A8A).withValues(alpha: 0.3),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFFFF8A8A)),
+                      ),
+                      child: Text(
+                        '✨ $interesesEnComun intereses en común',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (intereses.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: intereses.map((i) {
+                        final nombre = i['nombre'] ?? '';
+                        final icono = i['icono'] ?? '';
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '$icono $nombre',
+                            style: const TextStyle(color: Colors.white, fontSize: 11),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -252,35 +308,37 @@ class _ConoceScreenState extends State<ConoceScreen> {
     );
   }
 
-  Widget _construirEstadoVacio() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.people_outline, size: 80, color: Colors.grey.shade300),
-          const SizedBox(height: 16),
-          Text('No hay más personas cerca', style: TextStyle(fontSize: 18, color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          Text('Vuelve más tarde para ver nuevos perfiles', style: TextStyle(color: Colors.grey.shade400)),
-        ],
+  Widget _chipInfo(String texto) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        texto,
+        style: const TextStyle(color: Colors.white, fontSize: 11),
       ),
     );
   }
 
-  Widget _botonAccion(IconData icono, Color color, VoidCallback onTap, {bool esGrande = false}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: esGrande ? 75 : 60,
-        height: esGrande ? 75 : 60,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(color: color.withValues(alpha: 0.3), blurRadius: 15, offset: const Offset(0, 5)),
-          ],
-        ),
-        child: Icon(icono, color: color, size: esGrande ? 35 : 28),
+  Widget _estadoVacio() {
+    return const Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.people_outline, size: 80, color: Colors.grey),
+          SizedBox(height: 16),
+          Text(
+            'No hay más personas cerca',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          SizedBox(height: 8),
+          Text(
+            'Vuelve más tarde para ver nuevos perfiles',
+            style: TextStyle(color: Colors.grey),
+          ),
+        ],
       ),
     );
   }

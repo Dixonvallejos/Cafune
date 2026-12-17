@@ -140,6 +140,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
   final ImagePicker _picker = ImagePicker();
 
   static const int _maxFotosGaleria = 6;
+  static const String _fotoDefault = 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
 
   @override
   void initState() {
@@ -477,10 +478,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
                       child: ClipOval(
                         child: fotoPerfil != null
                             ? Image.network('http://192.168.59.200:3000$fotoPerfil', fit: BoxFit.cover)
-                            : Container(
-                                color: const Color(0xFFFFE5E5),
-                                child: const Icon(Icons.person, size: 80, color: Color(0xFFFF8A8A)),
-                              ),
+                            : Image.network(_fotoDefault, fit: BoxFit.cover),
                       ),
                     ),
                   ),
