@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'services/api_service.dart';
 import 'conoce_screen.dart';
 import 'chat_screen.dart';
+import 'perfil_publico_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -12,13 +14,115 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _indiceActual = 1;
+  Timer? _notifTimer;
+  int _totalNoLeidos = 0;
 
   final _pantallas = const [
     PerfilScreen(),
     ConoceScreen(),
+    LikesVisitasScreen(),
     ChatScreen(),
     AjustesScreen(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+  _notifTimer = Timer.periodic(const Duration(seconds: 15), (_) => _verificarNotificaciones());
+  }
+
+  @override
+  void dispose() {
+    _notifTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _verificarNotificaciones() async {
+  try {
+    final matches = await ApiService.obtenerMatches();
+    int total = 0;
+    dynamic ultimo;
+    for (final m in matches) {
+      final n = int.tryParse(m['no_leidos']?.toString() ?? '0') ?? 0;
+      total += n;
+      if (n > 0) ultimo = m;
+    }
+    if (total > _totalNoLeidos && _indiceActual != 3 && ultimo != null) {
+      if (mounted) {
+        final overlay = Overlay.of(context);
+        final entry = OverlayEntry(
+          builder: (context) => Positioned(
+            top: MediaQuery.of(context).padding.top + 12,
+            right: 16,
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                width: 240,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                  border: Border.all(color: const Color(0xFFF0F0F0)),
+                ),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: Image.network(
+                        ultimo['foto_principal'] != null
+                            ? 'http://192.168.59.200:3000${ultimo['foto_principal']}'
+                            : 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png',
+                        width: 40,
+                        height: 40,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            ultimo['nombre'] ?? 'Nuevo mensaje',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            ultimo['ultimo_mensaje'] ?? 'Te escribió',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        overlay.insert(entry);
+        Future.delayed(const Duration(seconds: 4), () => entry.remove());
+      }
+    }
+    _totalNoLeidos = total;
+  } catch (_) {}
+}
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +161,7 @@ class _BarraAmigable extends StatelessWidget {
     final items = [
       (Icons.person_outline_rounded, Icons.person_rounded, 'Perfil'),
       (Icons.local_fire_department_outlined, Icons.local_fire_department_rounded, 'Conoce'),
+      (Icons.favorite_border_rounded, Icons.favorite_rounded, 'Likes'),
       (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chat'),
       (Icons.settings_outlined, Icons.settings_rounded, 'Ajustes'),
     ];
@@ -89,9 +194,12 @@ class _BarraAmigable extends StatelessWidget {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 250),
                     curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
-                      color: activo ? _coral.withValues(alpha: 0.15) : Colors.transparent,
+                      color: activo
+                          ? _coral.withValues(alpha: 0.15)
+                          : Colors.transparent,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Column(
@@ -100,14 +208,15 @@ class _BarraAmigable extends StatelessWidget {
                         Icon(
                           activo ? items[i].$2 : items[i].$1,
                           color: activo ? _coral : _gris,
-                          size: 28,
+                          size: 26,
                         ),
                         const SizedBox(height: 4),
                         Text(
                           items[i].$3,
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: activo ? FontWeight.bold : FontWeight.w500,
+                            fontSize: 10,
+                            fontWeight:
+                                activo ? FontWeight.bold : FontWeight.w500,
                             color: activo ? _coral : _gris,
                           ),
                         ),
@@ -125,7 +234,222 @@ class _BarraAmigable extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────
-// PERFIL
+// LIKES Y VISITAS
+// ─────────────────────────────────────────────
+class LikesVisitasScreen extends StatefulWidget {
+  const LikesVisitasScreen({super.key});
+  @override
+  State<LikesVisitasScreen> createState() => _LikesVisitasScreenState();
+}
+
+class _LikesVisitasScreenState extends State<LikesVisitasScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  List<dynamic> _likes = [];
+  List<dynamic> _visitas = [];
+  bool _cargando = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final likes = await ApiService.obtenerLikesRecibidos();
+      final visitas = await ApiService.obtenerVistas();
+      if (mounted) {
+        setState(() {
+          _likes = likes;
+          _visitas = visitas;
+          _cargando = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _cargando = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _darLikeDesdeLista(dynamic persona) async {
+    try {
+      final res = await ApiService.darLike(int.parse(persona['id'].toString()));
+      if (!mounted) return;
+      if (res['es_match'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('¡Match con ${persona['nombre']}! 🎉'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Like enviado')),
+        );
+      }
+      _cargar();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
+  }
+
+  Future<void> _abrirPerfil(dynamic persona) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PerfilPublicoScreen(
+          usuarioId: int.parse(persona['id'].toString()),
+          nombre: persona['nombre'],
+        ),
+      ),
+    );
+    _cargar();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Likes y Visitas',
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+                ),
+                IconButton(icon: const Icon(Icons.refresh), onPressed: _cargar),
+              ],
+            ),
+          ),
+          TabBar(
+            controller: _tabController,
+            labelColor: const Color(0xFFFF8A8A),
+            unselectedLabelColor: Colors.grey,
+            indicatorColor: const Color(0xFFFF8A8A),
+            tabs: const [
+              Tab(icon: Icon(Icons.favorite), text: 'Me gusta'),
+              Tab(icon: Icon(Icons.visibility), text: 'Visitas'),
+            ],
+          ),
+          Expanded(
+            child: _cargando
+                ? const Center(child: CircularProgressIndicator())
+                : TabBarView(
+                    controller: _tabController,
+                    children: [
+                      _listaPersonas(
+                        _likes,
+                        Icons.favorite,
+                        const Color(0xFFFF8A8A),
+                        'Aún no tenés likes recibidos',
+                      ),
+                      _listaPersonas(
+                        _visitas,
+                        Icons.visibility,
+                        const Color(0xFF6B9FFF),
+                        'Aún no tenés visitas',
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _listaPersonas(
+    List<dynamic> personas,
+    IconData icono,
+    Color color,
+    String mensajeVacio,
+  ) {
+    if (personas.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icono, size: 80, color: Colors.grey.shade300),
+            const SizedBox(height: 16),
+            Text(
+              mensajeVacio,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Colors.grey.shade600,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: personas.length,
+      itemBuilder: (context, i) {
+        final p = personas[i];
+        final fotoUrl = p['foto_principal'] != null
+            ? 'http://192.168.59.200:3000${p['foto_principal']}'
+            : 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: ListTile(
+            contentPadding: const EdgeInsets.all(12),
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.network(
+                fotoUrl,
+                width: 60,
+                height: 60,
+                fit: BoxFit.cover,
+              ),
+            ),
+            title: Text(
+              '${p['nombre'] ?? 'Sin nombre'}${p['edad'] != null ? ', ${p['edad']}' : ''}',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text(
+              p['ubicacion_texto'] ?? p['biografia'] ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: IconButton(
+              icon: Icon(icono, color: color),
+              onPressed: () => _darLikeDesdeLista(p),
+            ),
+            onTap: () => _abrirPerfil(p),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────
+// PERFIL PROPIO
 // ─────────────────────────────────────────────
 class PerfilScreen extends StatefulWidget {
   const PerfilScreen({super.key});
@@ -140,7 +464,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
   final ImagePicker _picker = ImagePicker();
 
   static const int _maxFotosGaleria = 6;
-  static const String _fotoDefault = 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
+  static const String _fotoDefault =
+      'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
 
   @override
   void initState() {
@@ -173,7 +498,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
     if (fecha == null) return 0;
     final ahora = DateTime.now();
     int edad = ahora.year - fecha.year;
-    if (ahora.month < fecha.month || (ahora.month == fecha.month && ahora.day < fecha.day)) {
+    if (ahora.month < fecha.month ||
+        (ahora.month == fecha.month && ahora.day < fecha.day)) {
       edad--;
     }
     return edad;
@@ -200,7 +526,9 @@ class _PerfilScreenState extends State<PerfilScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(esPerfil ? 'Foto de perfil actualizada' : 'Foto subida'),
+              content: Text(esPerfil
+                  ? 'Foto de perfil actualizada'
+                  : 'Foto subida'),
               backgroundColor: Colors.green,
             ),
           );
@@ -423,19 +751,37 @@ class _PerfilScreenState extends State<PerfilScreen> {
   void _verFotoGrande(String url) {
     showDialog(
       context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.black,
+      builder: (context) => Dialog.fullscreen(
+        backgroundColor: Colors.black.withValues(alpha: 0.92),
         child: Stack(
           children: [
-            InteractiveViewer(
-              child: Image.network(url, fit: BoxFit.contain),
+            // Ocupa toda la pantalla y centra la imagen al máximo tamaño posible
+            SizedBox.expand(
+              child: InteractiveViewer(
+                minScale: 0.8,
+                maxScale: 4.0,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Image.network(
+                    url,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
             ),
+            // Botón de cerrar arriba a la derecha
             Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                icon: const Icon(Icons.close, color: Colors.white, size: 32),
-                onPressed: () => Navigator.pop(context),
+              top: 16,
+              right: 16,
+              child: SafeArea(
+                child: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white, size: 30),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black54,
+                    padding: const EdgeInsets.all(10),
+                  ),
+                  onPressed: () => Navigator.pop(context),
+                ),
               ),
             ),
           ],
@@ -443,7 +789,6 @@ class _PerfilScreenState extends State<PerfilScreen> {
       ),
     );
   }
-
   @override
   Widget build(BuildContext context) {
     if (_cargando) return const Center(child: CircularProgressIndicator());
@@ -483,12 +828,12 @@ class _PerfilScreenState extends State<PerfilScreen> {
                     ),
                   ),
                   Positioned(
-                    bottom: 0,
-                    right: 0,
+                    bottom: 100,
+                    right: 16,
                     child: GestureDetector(
                       onTap: _subiendo ? null : () => _subirFoto(esPerfil: true),
                       child: Container(
-                        padding: const EdgeInsets.all(6),
+                        padding: const EdgeInsets.all(10),
                         decoration: const BoxDecoration(
                           color: Color(0xFFFF8A8A),
                           shape: BoxShape.circle,

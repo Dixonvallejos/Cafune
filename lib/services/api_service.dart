@@ -6,6 +6,7 @@ class ApiService {
   static const String baseUrl = 'http://192.168.59.200:3000/api';
 
   static String? _token;
+  static int? _usuarioId;
 
   static Future<void> guardarToken(String token) async {
     _token = token;
@@ -20,10 +21,25 @@ class ApiService {
     return _token;
   }
 
+  static Future<void> guardarUsuarioId(int id) async {
+    _usuarioId = id;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('usuarioId', id);
+  }
+
+  static Future<int?> cargarUsuarioId() async {
+    if (_usuarioId != null) return _usuarioId;
+    final prefs = await SharedPreferences.getInstance();
+    _usuarioId = prefs.getInt('usuarioId');
+    return _usuarioId;
+  }
+
   static Future<void> cerrarSesion() async {
     _token = null;
+    _usuarioId = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');
+    await prefs.remove('usuarioId');
   }
 
   static Future<Map<String, String>> _headers({bool auth = true}) async {
@@ -37,7 +53,7 @@ class ApiService {
     return headers;
   }
 
-  // ── AUTH ──
+  // AUTH
   static Future<Map<String, dynamic>> registro({
     required String email,
     required String password,
@@ -73,6 +89,7 @@ class ApiService {
     final data = jsonDecode(res.body);
     if (res.statusCode == 201) {
       await guardarToken(data['token']);
+      await guardarUsuarioId(int.parse(data['usuario']['id'].toString()));
       return data;
     }
     throw Exception(data['error'] ?? 'Error en registro');
@@ -90,12 +107,13 @@ class ApiService {
     final data = jsonDecode(res.body);
     if (res.statusCode == 200) {
       await guardarToken(data['token']);
+      await guardarUsuarioId(int.parse(data['usuario']['id'].toString()));
       return data;
     }
     throw Exception(data['error'] ?? 'Credenciales inválidas');
   }
 
-  // ── PERFIL ──
+  // PERFIL
   static Future<Map<String, dynamic>> obtenerPerfil() async {
     final res = await http.get(
       Uri.parse('$baseUrl/perfil'),
@@ -105,7 +123,8 @@ class ApiService {
     throw Exception('Error al obtener perfil');
   }
 
-  static Future<Map<String, dynamic>> actualizarPerfil(Map<String, dynamic> datos) async {
+  static Future<Map<String, dynamic>> actualizarPerfil(
+      Map<String, dynamic> datos) async {
     final res = await http.put(
       Uri.parse('$baseUrl/perfil'),
       headers: await _headers(),
@@ -115,7 +134,16 @@ class ApiService {
     throw Exception('Error al actualizar perfil');
   }
 
-  // ── FOTOS ──
+  static Future<Map<String, dynamic>> obtenerPerfilPublico(int usuarioId) async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/perfil/$usuarioId'),
+      headers: await _headers(),
+    );
+    if (res.statusCode == 200) return jsonDecode(res.body);
+    throw Exception('Error al obtener perfil público');
+  }
+
+  // FOTOS
   static Future<Map<String, dynamic>> subirFoto(
     List<int> bytes,
     String filename, {
@@ -125,7 +153,8 @@ class ApiService {
     final req = http.MultipartRequest('POST', Uri.parse('$baseUrl/fotos'));
     req.headers['Authorization'] = 'Bearer $token';
     req.fields['es_perfil'] = esPerfil.toString();
-    req.files.add(http.MultipartFile.fromBytes('foto', bytes, filename: filename));
+    req.files
+        .add(http.MultipartFile.fromBytes('foto', bytes, filename: filename));
     final streamed = await req.send();
     final res = await http.Response.fromStream(streamed);
     if (res.statusCode == 201) return jsonDecode(res.body);
@@ -142,7 +171,7 @@ class ApiService {
     }
   }
 
-  // ── CANDIDATOS ──
+  // CANDIDATOS
   static Future<List<dynamic>> obtenerCandidatos() async {
     final res = await http.get(
       Uri.parse('$baseUrl/candidatos'),
@@ -154,17 +183,37 @@ class ApiService {
     throw Exception('Error al obtener candidatos');
   }
 
-  // ── LIKES ──
+  // LIKES
   static Future<Map<String, dynamic>> darLike(int aUsuarioId) async {
     final res = await http.post(
       Uri.parse('$baseUrl/likes'),
       headers: await _headers(),
       body: jsonEncode({'a_usuario_id': aUsuarioId}),
     );
-    return jsonDecode(res.body);
+    if (res.statusCode == 200) return jsonDecode(res.body);
+    throw Exception('Error al dar like');
   }
 
-  // ── MATCHES ──
+  static Future<List<dynamic>> obtenerLikesRecibidos() async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/likes/recibidos'),
+      headers: await _headers(),
+    );
+    if (res.statusCode == 200) return jsonDecode(res.body)['likes'] ?? [];
+    throw Exception('Error al obtener likes recibidos');
+  }
+
+  // VISITAS
+  static Future<List<dynamic>> obtenerVistas() async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/vistas'),
+      headers: await _headers(),
+    );
+    if (res.statusCode == 200) return jsonDecode(res.body)['vistas'] ?? [];
+    throw Exception('Error al obtener vistas');
+  }
+
+  // MATCHES
   static Future<List<dynamic>> obtenerMatches() async {
     final res = await http.get(
       Uri.parse('$baseUrl/matches'),
@@ -174,7 +223,7 @@ class ApiService {
     throw Exception('Error al obtener matches');
   }
 
-  // ── CHAT ──
+  // CHAT
   static Future<List<dynamic>> obtenerMensajes(int matchId) async {
     final res = await http.get(
       Uri.parse('$baseUrl/chat/$matchId/mensajes'),
@@ -184,7 +233,8 @@ class ApiService {
     throw Exception('Error al obtener mensajes');
   }
 
-  static Future<Map<String, dynamic>> enviarMensaje(int matchId, String contenido) async {
+  static Future<Map<String, dynamic>> enviarMensaje(
+      int matchId, String contenido) async {
     final res = await http.post(
       Uri.parse('$baseUrl/chat/$matchId/mensajes'),
       headers: await _headers(),

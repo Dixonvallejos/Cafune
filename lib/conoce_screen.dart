@@ -83,6 +83,30 @@ class _ConoceScreenState extends State<ConoceScreen> {
     }
   }
 
+  void _verFotoGrande(String url) {
+    showDialog(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: Colors.black,
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              child: Image.network(url, fit: BoxFit.contain),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white, size: 32),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_cargando) return const Center(child: CircularProgressIndicator());
@@ -162,11 +186,13 @@ class _ConoceScreenState extends State<ConoceScreen> {
         ? int.tryParse(u['intereses_en_comun'].toString()) ?? 0
         : 0;
     final simbolo = _simboloGenero(u['genero']);
+    final fotos = (u['fotos'] as List?) ?? [];
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(30),
+        color: Colors.white,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.12),
@@ -177,132 +203,169 @@ class _ConoceScreenState extends State<ConoceScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(30),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.network(fotoUrl, fit: BoxFit.cover),
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black.withValues(alpha: 0.85)],
-                    stops: const [0.3, 1.0],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 24,
-              right: 24,
-              bottom: 24,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        '$simbolo ${u['nombre'] ?? 'Sin nombre'}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (u['edad'] != null)
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ── FOTO PRINCIPAL ──
+              // ── FOTO PRINCIPAL ──
+GestureDetector(
+  onTap: () => _verFotoGrande(fotoUrl),
+  child: Container(
+    height: 380,
+    width: double.infinity,
+    color: Colors.black,
+    child: Image.network(
+      fotoUrl,
+      fit: BoxFit.contain, // ← La imagen se ve completa, sin recortes
+    ),
+  ),
+),
+              // ── INFO ──
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
                         Text(
-                          '${u['edad']}',
+                          '$simbolo ${u['nombre'] ?? 'Sin nombre'}',
                           style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w300,
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                    ],
-                  ),
-                  if (u['ubicacion_texto'] != null) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Icon(Icons.location_on, color: Colors.white70, size: 16),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${u['ubicacion_texto']}',
-                          style: const TextStyle(color: Colors.white70, fontSize: 14),
-                        ),
+                        const SizedBox(width: 8),
+                        if (u['edad'] != null)
+                          Text(
+                            '${u['edad']}',
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w300,
+                              color: Colors.grey,
+                            ),
+                          ),
                       ],
                     ),
-                  ],
-                  if (u['biografia'] != null && u['biografia'].toString().isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      '${u['biografia']}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      if (u['genero'] != null) _chipInfo('${u['genero']}'),
-                      if (u['orientacion'] != null) _chipInfo('${u['orientacion']}'),
-                      if (u['intencion'] != null) _chipInfo('${u['intencion']}'),
-                      if (u['estado_civil'] != null) _chipInfo('${u['estado_civil']}'),
+                    if (u['ubicacion_texto'] != null) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Icon(Icons.location_on, size: 16, color: Colors.grey.shade600),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${u['ubicacion_texto']}',
+                            style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+                          ),
+                        ],
+                      ),
                     ],
-                  ),
-                  if (interesesEnComun > 0) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFF8A8A).withValues(alpha: 0.3),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFFFF8A8A)),
-                      ),
-                      child: Text(
-                        '✨ $interesesEnComun intereses en común',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (intereses.isNotEmpty) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 12),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      children: intereses.map((i) {
-                        final nombre = i['nombre'] ?? '';
-                        final icono = i['icono'] ?? '';
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            '$icono $nombre',
-                            style: const TextStyle(color: Colors.white, fontSize: 11),
-                          ),
-                        );
-                      }).toList(),
+                      children: [
+                        if (u['genero'] != null) _chipInfo('${u['genero']}'),
+                        if (u['orientacion'] != null) _chipInfo('${u['orientacion']}'),
+                        if (u['intencion'] != null) _chipInfo('${u['intencion']}'),
+                        if (u['estado_civil'] != null) _chipInfo('${u['estado_civil']}'),
+                      ],
                     ),
+                    if (interesesEnComun > 0) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFF8A8A).withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFFF8A8A)),
+                        ),
+                        child: Text(
+                          '✨ $interesesEnComun intereses en común',
+                          style: const TextStyle(
+                            color: Color(0xFFFF8A8A),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (u['biografia'] != null && u['biografia'].toString().isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Sobre mí',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${u['biografia']}',
+                        style: const TextStyle(fontSize: 14, height: 1.4),
+                      ),
+                    ],
+                    if (intereses.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Intereses',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: intereses.map((i) {
+                          final nombre = i['nombre'] ?? '';
+                          final icono = i['icono'] ?? '';
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              '$icono $nombre',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                    if (fotos.length > 1) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Fotos',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                      const SizedBox(height: 8),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                          childAspectRatio: 1.0,
+                        ),
+                        itemCount: fotos.length,
+                        itemBuilder: (context, i) {
+                          final url = 'http://192.168.59.200:3000${fotos[i]['url']}';
+                          return GestureDetector(
+                            onTap: () => _verFotoGrande(url),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(url, fit: BoxFit.cover),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -310,14 +373,14 @@ class _ConoceScreenState extends State<ConoceScreen> {
 
   Widget _chipInfo(String texto) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(12),
+        color: Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Text(
         texto,
-        style: const TextStyle(color: Colors.white, fontSize: 11),
+        style: const TextStyle(fontSize: 12, color: Colors.black87),
       ),
     );
   }
