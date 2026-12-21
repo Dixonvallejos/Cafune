@@ -1,23 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'dart:js' as js;
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'services/api_service.dart';
 import 'perfil_publico_screen.dart';
-
-// Función auxiliar para abrir links (Web usa JS, móvil usa url_launcher)
-Future<void> abrirLink(String url) async {
-  if (kIsWeb) {
-    js.context.callMethod('open', [url, '_blank']);
-  } else {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
-  }
-}
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -37,7 +25,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _cargar();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _cargar());
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _cargar());
   }
 
   @override
@@ -108,10 +96,8 @@ class _ChatScreenState extends State<ChatScreen> {
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(16),
               ),
-              elevation: 2,
-              shadowColor: Colors.black12,
               child: ListTile(
                 contentPadding: const EdgeInsets.all(12),
                 leading: GestureDetector(
@@ -166,7 +152,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right, color: Colors.grey),
+                    const Icon(Icons.chevron_right),
                   ],
                 ),
                 onTap: () async {
@@ -213,9 +199,12 @@ class ChatDetalle extends StatefulWidget {
 class _ChatDetalleState extends State<ChatDetalle> {
   final _msgCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  final _focusNode = FocusNode();
   List<dynamic> _mensajes = [];
   Timer? _timer;
   int? _miId;
+  WebSocketChannel? _wsChannel;
+  StreamSubscription? _wsSub;
 
   static const List<String> _emojis = [
     '😀', '😂', '😍', '🥰', '😘', '😎', '🤔', '😅',
@@ -229,18 +218,65 @@ class _ChatDetalleState extends State<ChatDetalle> {
     super.initState();
     _cargarId();
     _cargar();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _cargar());
+    _conectarWebSocket();
+    _timer = Timer.periodic(const Duration(seconds: 60), (_) => _cargar());
   }
 
   Future<void> _cargarId() async {
     _miId = await ApiService.cargarUsuarioId();
   }
 
+  Future<void> _conectarWebSocket() async {
+    await ApiService.cargarToken();
+    _wsChannel = ApiService.conectarWS();
+    if (_wsChannel == null) return;
+
+    _wsChannel!.sink.add(jsonEncode({
+      'type': 'suscribir',
+      'matchIds': [widget.matchId],
+    }));
+
+    _wsSub = _wsChannel!.stream.listen((data) {
+      try {
+        final msg = jsonDecode(data);
+        if (msg['type'] == 'mensaje_nuevo' && msg['matchId'] == widget.matchId) {
+          final nuevo = msg['mensaje'];
+          if (nuevo != null) {
+            final yaEsta = _mensajes.any((m) => m['id'] == nuevo['id']);
+            if (!yaEsta) {
+              setState(() {
+                _mensajes.add({
+                  'id': nuevo['id'],
+                  'contenido': nuevo['contenido'],
+                  'de_usuario_id': nuevo['de_usuario_id'],
+                  'de_nombre': nuevo['de_nombre'] ?? '',
+                  'creado_en': nuevo['creado_en'],
+                });
+              });
+              Future.delayed(const Duration(milliseconds: 100), () {
+                if (_scrollCtrl.hasClients) {
+                  _scrollCtrl.animateTo(
+                    _scrollCtrl.position.maxScrollExtent,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                  );
+                }
+              });
+            }
+          }
+        }
+      } catch (_) {}
+    });
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
+    _wsSub?.cancel();
+    _wsChannel?.sink.close();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -269,6 +305,9 @@ class _ChatDetalleState extends State<ChatDetalle> {
     await ApiService.enviarMensaje(widget.matchId, _msgCtrl.text.trim());
     _msgCtrl.clear();
     _cargar();
+    Future.delayed(const Duration(milliseconds: 100), () {
+      if (mounted) _focusNode.requestFocus();
+    });
   }
 
   void _mostrarEmojis() {
@@ -294,6 +333,9 @@ class _ChatDetalleState extends State<ChatDetalle> {
                   onTap: () {
                     _msgCtrl.text = _msgCtrl.text + e;
                     Navigator.pop(context);
+                    Future.delayed(const Duration(milliseconds: 100), () {
+                      if (mounted) _focusNode.requestFocus();
+                    });
                   },
                   child: Container(
                     padding: const EdgeInsets.all(8),
@@ -322,6 +364,23 @@ class _ChatDetalleState extends State<ChatDetalle> {
     }
   }
 
+  Future<void> _abrirLink(String url) async {
+    final uri = Uri.parse(url);
+    try {
+      await launchUrl(
+        uri,
+        mode: LaunchMode.platformDefault,
+        webOnlyWindowName: '_blank',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo abrir: $url')),
+        );
+      }
+    }
+  }
+
   List<InlineSpan> _construirTexto(String texto, bool esMio) {
     final regex = RegExp(r'(https?:\/\/[^\s]+)');
     final matches = regex.allMatches(texto);
@@ -344,7 +403,7 @@ class _ChatDetalleState extends State<ChatDetalle> {
         child: _HoverLink(
           texto: url,
           color: colorLink,
-          onTap: () => abrirLink(url),
+          onTap: () => _abrirLink(url),
         ),
       ));
       lastIndex = match.end;
@@ -368,7 +427,10 @@ class _ChatDetalleState extends State<ChatDetalle> {
         backgroundColor: Colors.white,
         elevation: 0,
         foregroundColor: Colors.black,
-        title: GestureDetector(
+        title: InkWell(
+          borderRadius: BorderRadius.circular(30),
+          splashColor: const Color(0xFFFF8A8A).withValues(alpha: 0.2),
+          highlightColor: const Color(0xFFFF8A8A).withValues(alpha: 0.1),
           onTap: () {
             Navigator.push(
               context,
@@ -380,20 +442,24 @@ class _ChatDetalleState extends State<ChatDetalle> {
               ),
             );
           },
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Image.network(
-                  widget.fotoUrl,
-                  width: 36,
-                  height: 36,
-                  fit: BoxFit.cover,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.network(
+                    widget.fotoUrl,
+                    width: 36,
+                    height: 36,
+                    fit: BoxFit.cover,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Text(widget.nombre),
-            ],
+                const SizedBox(width: 10),
+                Text(widget.nombre),
+              ],
+            ),
           ),
         ),
         bottom: PreferredSize(
@@ -507,6 +573,7 @@ class _ChatDetalleState extends State<ChatDetalle> {
                 Expanded(
                   child: TextField(
                     controller: _msgCtrl,
+                    focusNode: _focusNode,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _enviar(),
                     decoration: InputDecoration(

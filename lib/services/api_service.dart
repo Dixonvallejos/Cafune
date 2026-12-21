@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 class ApiService {
   static const String baseUrl = 'http://192.168.59.200:3000/api';
@@ -51,6 +52,14 @@ class ApiService {
       }
     }
     return headers;
+  }
+
+  // ── WEBSOCKET ──
+  static WebSocketChannel? conectarWS() {
+    final token = _token;
+    if (token == null) return null;
+    final wsUrl = 'ws://192.168.59.200:3000/ws?token=$token';
+    return WebSocketChannel.connect(Uri.parse(wsUrl));
   }
 
   // AUTH

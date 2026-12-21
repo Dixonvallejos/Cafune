@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'services/api_service.dart';
 import 'conoce_screen.dart';
 import 'chat_screen.dart';
@@ -16,6 +18,10 @@ class _HomeScreenState extends State<HomeScreen> {
   int _indiceActual = 1;
   Timer? _notifTimer;
   int _totalNoLeidos = 0;
+  WebSocketChannel? _wsChannel;
+  StreamSubscription? _wsSub;
+  OverlayEntry? _notifEntry;
+  final List<Map<String, dynamic>> _notificacionesPendientes = [];
 
   final _pantallas = const [
     PerfilScreen(),
@@ -28,36 +34,122 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-  _notifTimer = Timer.periodic(const Duration(seconds: 15), (_) => _verificarNotificaciones());
+    _conectarWebSocket();
+    // Polling de respaldo cada 60s (casi nunca se usa si WS funciona)
+    _notifTimer = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => _verificarNotificaciones(),
+    );
+  }
+
+  Future<void> _conectarWebSocket() async {
+    await ApiService.cargarToken();
+    _wsChannel = ApiService.conectarWS();
+    if (_wsChannel == null) return;
+
+    _wsSub = _wsChannel!.stream.listen((data) async {
+      try {
+        final msg = jsonDecode(data);
+        if (msg['type'] == 'mensaje_nuevo') {
+          final mensaje = msg['mensaje'];
+          final matchId = msg['matchId'];
+
+          // Si estás en Chat, no mostrar notificación
+          if (_indiceActual == 3) return;
+
+          // Buscar datos del match (rápido: solo memoria si lo tenemos)
+          // Hacemos una petición corta para obtener la foto y el nombre
+          final matches = await ApiService.obtenerMatches();
+          dynamic match;
+          for (final m in matches) {
+            if (m['match_id'].toString() == matchId.toString()) {
+              match = m;
+              break;
+            }
+          }
+
+          if (match != null && mensaje != null) {
+            final nueva = {
+              'nombre': match['nombre'],
+              'foto': match['foto_principal'],
+              'mensaje': mensaje['contenido'] ?? 'Te escribió',
+              'usuario_id': match['usuario_id'],
+            };
+            if (!_notificacionesPendientes.any(
+              (e) =>
+                  e['usuario_id'] == nueva['usuario_id'] &&
+                  e['mensaje'] == nueva['mensaje'],
+            )) {
+              _notificacionesPendientes.add(nueva);
+            }
+            _mostrarNotificaciones();
+          }
+        }
+      } catch (_) {}
+    });
   }
 
   @override
   void dispose() {
+    _wsSub?.cancel();
+    _wsChannel?.sink.close();
     _notifTimer?.cancel();
+    _notifEntry?.remove();
     super.dispose();
   }
 
   Future<void> _verificarNotificaciones() async {
-  try {
-    final matches = await ApiService.obtenerMatches();
-    int total = 0;
-    dynamic ultimo;
-    for (final m in matches) {
-      final n = int.tryParse(m['no_leidos']?.toString() ?? '0') ?? 0;
-      total += n;
-      if (n > 0) ultimo = m;
+    try {
+      final matches = await ApiService.obtenerMatches();
+      int total = 0;
+      final nuevas = <Map<String, dynamic>>[];
+      for (final m in matches) {
+        final n = int.tryParse(m['no_leidos']?.toString() ?? '0') ?? 0;
+        total += n;
+        if (n > 0) {
+          nuevas.add({
+            'nombre': m['nombre'],
+            'foto': m['foto_principal'],
+            'mensaje': m['ultimo_mensaje'] ?? 'Te escribió',
+            'usuario_id': m['usuario_id'],
+          });
+        }
+      }
+
+      if (total > _totalNoLeidos && _indiceActual != 3 && nuevas.isNotEmpty) {
+        for (final n in nuevas) {
+          if (!_notificacionesPendientes.any(
+            (e) =>
+                e['usuario_id'] == n['usuario_id'] &&
+                e['mensaje'] == n['mensaje'],
+          )) {
+            _notificacionesPendientes.add(n);
+          }
+        }
+        _mostrarNotificaciones();
+      }
+      _totalNoLeidos = total;
+    } catch (_) {}
+  }
+
+  void _mostrarNotificaciones() {
+    if (_notifEntry != null) {
+      _notifEntry!.remove();
+      _notifEntry = null;
     }
-    if (total > _totalNoLeidos && _indiceActual != 3 && ultimo != null) {
-      if (mounted) {
-        final overlay = Overlay.of(context);
-        final entry = OverlayEntry(
-          builder: (context) => Positioned(
-            top: MediaQuery.of(context).padding.top + 12,
-            right: 16,
-            child: Material(
-              color: Colors.transparent,
-              child: Container(
+
+    _notifEntry = OverlayEntry(
+      builder: (context) => Positioned(
+        bottom: MediaQuery.of(context).padding.bottom + 88,
+        right: 16,
+        child: Material(
+          color: Colors.transparent,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: _notificacionesPendientes.map((n) {
+              return Container(
                 width: 240,
+                margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: Colors.white,
@@ -76,8 +168,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(20),
                       child: Image.network(
-                        ultimo['foto_principal'] != null
-                            ? 'http://192.168.59.200:3000${ultimo['foto_principal']}'
+                        n['foto'] != null
+                            ? 'http://192.168.59.200:3000${n['foto']}'
                             : 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png',
                         width: 40,
                         height: 40,
@@ -90,7 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            ultimo['nombre'] ?? 'Nuevo mensaje',
+                            n['nombre'] ?? 'Nuevo mensaje',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
@@ -99,7 +191,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
-                            ultimo['ultimo_mensaje'] ?? 'Te escribió',
+                            n['mensaje'] ?? 'Te escribió',
                             style: const TextStyle(
                               fontSize: 12,
                               color: Colors.grey,
@@ -112,17 +204,22 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
-              ),
-            ),
+              );
+            }).toList(),
           ),
-        );
-        overlay.insert(entry);
-        Future.delayed(const Duration(seconds: 4), () => entry.remove());
+        ),
+      ),
+    );
+    Overlay.of(context).insert(_notifEntry!);
+
+    Future.delayed(const Duration(seconds: 4), () {
+      if (_notifEntry != null) {
+        _notifEntry!.remove();
+        _notifEntry = null;
+        _notificacionesPendientes.clear();
       }
-    }
-    _totalNoLeidos = total;
-  } catch (_) {}
-}
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -148,6 +245,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+// ─────────────────────────────────────────────
+// BARRA INFERIOR
+// ─────────────────────────────────────────────
 class _BarraAmigable extends StatelessWidget {
   final int indiceActual;
   final ValueChanged<int> onTap;
@@ -755,21 +855,16 @@ class _PerfilScreenState extends State<PerfilScreen> {
         backgroundColor: Colors.black.withValues(alpha: 0.92),
         child: Stack(
           children: [
-            // Ocupa toda la pantalla y centra la imagen al máximo tamaño posible
             SizedBox.expand(
               child: InteractiveViewer(
                 minScale: 0.8,
                 maxScale: 4.0,
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Image.network(
-                    url,
-                    fit: BoxFit.contain,
-                  ),
+                  child: Image.network(url, fit: BoxFit.contain),
                 ),
               ),
             ),
-            // Botón de cerrar arriba a la derecha
             Positioned(
               top: 16,
               right: 16,
@@ -789,6 +884,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
       ),
     );
   }
+
   @override
   Widget build(BuildContext context) {
     if (_cargando) return const Center(child: CircularProgressIndicator());
@@ -828,12 +924,12 @@ class _PerfilScreenState extends State<PerfilScreen> {
                     ),
                   ),
                   Positioned(
-                    bottom: 100,
-                    right: 16,
+                    bottom: 0,
+                    right: 0,
                     child: GestureDetector(
                       onTap: _subiendo ? null : () => _subirFoto(esPerfil: true),
                       child: Container(
-                        padding: const EdgeInsets.all(10),
+                        padding: const EdgeInsets.all(6),
                         decoration: const BoxDecoration(
                           color: Color(0xFFFF8A8A),
                           shape: BoxShape.circle,
