@@ -1,3 +1,4 @@
+
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -54,7 +55,7 @@ class ApiService {
     return headers;
   }
 
-  // ── WEBSOCKET ──
+  // WEBSOCKET
   static WebSocketChannel? conectarWS() {
     final token = _token;
     if (token == null) return null;
@@ -143,7 +144,8 @@ class ApiService {
     throw Exception('Error al actualizar perfil');
   }
 
-  static Future<Map<String, dynamic>> obtenerPerfilPublico(int usuarioId) async {
+  static Future<Map<String, dynamic>> obtenerPerfilPublico(
+      int usuarioId) async {
     final res = await http.get(
       Uri.parse('$baseUrl/perfil/$usuarioId'),
       headers: await _headers(),
@@ -162,8 +164,9 @@ class ApiService {
     final req = http.MultipartRequest('POST', Uri.parse('$baseUrl/fotos'));
     req.headers['Authorization'] = 'Bearer $token';
     req.fields['es_perfil'] = esPerfil.toString();
-    req.files
-        .add(http.MultipartFile.fromBytes('foto', bytes, filename: filename));
+    req.files.add(
+      http.MultipartFile.fromBytes('foto', bytes, filename: filename),
+    );
     final streamed = await req.send();
     final res = await http.Response.fromStream(streamed);
     if (res.statusCode == 201) return jsonDecode(res.body);
@@ -208,7 +211,9 @@ class ApiService {
       Uri.parse('$baseUrl/likes/recibidos'),
       headers: await _headers(),
     );
-    if (res.statusCode == 200) return jsonDecode(res.body)['likes'] ?? [];
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body)['likes'] ?? [];
+    }
     throw Exception('Error al obtener likes recibidos');
   }
 
@@ -218,7 +223,9 @@ class ApiService {
       Uri.parse('$baseUrl/vistas'),
       headers: await _headers(),
     );
-    if (res.statusCode == 200) return jsonDecode(res.body)['vistas'] ?? [];
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body)['vistas'] ?? [];
+    }
     throw Exception('Error al obtener vistas');
   }
 
@@ -228,7 +235,9 @@ class ApiService {
       Uri.parse('$baseUrl/matches'),
       headers: await _headers(),
     );
-    if (res.statusCode == 200) return jsonDecode(res.body)['matches'] ?? [];
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body)['matches'] ?? [];
+    }
     throw Exception('Error al obtener matches');
   }
 
@@ -238,7 +247,9 @@ class ApiService {
       Uri.parse('$baseUrl/chat/$matchId/mensajes'),
       headers: await _headers(),
     );
-    if (res.statusCode == 200) return jsonDecode(res.body)['mensajes'] ?? [];
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body)['mensajes'] ?? [];
+    }
     throw Exception('Error al obtener mensajes');
   }
 
@@ -251,5 +262,45 @@ class ApiService {
     );
     if (res.statusCode == 201) return jsonDecode(res.body);
     throw Exception('Error al enviar mensaje');
+  }
+
+  // BLOQUEOS
+
+  static Future<void> bloquearUsuario(int usuarioId) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/bloqueos'),
+      headers: await _headers(),
+      body: jsonEncode({
+        'usuario_id': usuarioId,
+      }),
+    );
+
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception('Error al bloquear usuario: ${res.body}');
+    }
+  }
+
+  static Future<List<dynamic>> obtenerBloqueados() async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/bloqueos'),
+      headers: await _headers(),
+    );
+
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body)['bloqueados'] ?? [];
+    }
+
+    throw Exception('Error al obtener usuarios bloqueados');
+  }
+
+  static Future<void> desbloquearUsuario(int usuarioId) async {
+    final res = await http.delete(
+      Uri.parse('$baseUrl/bloqueos/$usuarioId'),
+      headers: await _headers(),
+    );
+
+    if (res.statusCode != 200 && res.statusCode != 204) {
+      throw Exception('Error al desbloquear usuario: ${res.body}');
+    }
   }
 }

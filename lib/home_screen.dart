@@ -536,9 +536,84 @@ class _LikesVisitasScreenState extends State<LikesVisitasScreen>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: IconButton(
-              icon: Icon(icono, color: color),
-              onPressed: () => _darLikeDesdeLista(p),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: Icon(icono, color: color),
+                  onPressed: () => _darLikeDesdeLista(p),
+                ),
+                PopupMenuButton<String>(
+                  onSelected: (value) async {
+                    if (value == 'bloquear') {
+                      final confirmar = await showDialog<bool>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: const Text('¿Bloquear usuario?'),
+                          content: const Text(
+                            'No volverás a ver a esta persona en la app.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, false),
+                              child: const Text('Cancelar'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.pop(context, true),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.red,
+                              ),
+                              child: const Text('Bloquear'),
+                            ),
+                          ],
+                        ),
+                      );
+
+                      if (confirmar == true) {
+                        try {
+                          await ApiService.bloquearUsuario(
+                            int.parse(p['id'].toString()),
+                          );
+                          _cargar();
+
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Usuario bloqueado'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Error: $e'),
+                                backgroundColor: Colors.redAccent,
+                              ),
+                            );
+                          }
+                        }
+                      }
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(
+                      value: 'bloquear',
+                      child: Row(
+                        children: [
+                          Icon(Icons.block, color: Colors.red),
+                          SizedBox(width: 8),
+                          Text(
+                            'Bloquear',
+                            style: TextStyle(color: Colors.red),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
             onTap: () => _abrirPerfil(p),
           ),
@@ -1136,6 +1211,18 @@ class AjustesScreen extends StatelessWidget {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.block, color: Colors.red),
+              title: const Text('Usuarios bloqueados'),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const BloqueadosScreen(),
+                  ),
+                );
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.privacy_tip_outlined),
               title: const Text('Política de privacidad'),
               onTap: () {},
@@ -1151,3 +1238,112 @@ class AjustesScreen extends StatelessWidget {
     );
   }
 }
+
+// ─────────────────────────────────────────────
+// USUARIOS BLOQUEADOS
+// ─────────────────────────────────────────────
+class BloqueadosScreen extends StatefulWidget {
+  const BloqueadosScreen({super.key});
+
+  @override
+  State<BloqueadosScreen> createState() => _BloqueadosScreenState();
+}
+
+class _BloqueadosScreenState extends State<BloqueadosScreen> {
+  List<dynamic> _bloqueados = [];
+  bool _cargando = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final data = await ApiService.obtenerBloqueados();
+      if (mounted) {
+        setState(() {
+          _bloqueados = data;
+          _cargando = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _cargando = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error al cargar usuarios bloqueados: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _desbloquear(int usuarioId) async {
+    try {
+      await ApiService.desbloquearUsuario(usuarioId);
+      await _cargar();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Usuario desbloqueado'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Usuarios bloqueados')),
+      body: _cargando
+          ? const Center(child: CircularProgressIndicator())
+          : _bloqueados.isEmpty
+              ? const Center(
+                  child: Text('No tenés usuarios bloqueados'),
+                )
+              : ListView.builder(
+                  itemCount: _bloqueados.length,
+                  itemBuilder: (context, i) {
+                    final b = _bloqueados[i];
+                    final fotoUrl = b['foto_principal'] != null
+                        ? 'http://192.168.59.200:3000${b['foto_principal']}'
+                        : 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
+
+                    return ListTile(
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Image.network(
+                          fotoUrl,
+                          width: 40,
+                          height: 40,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      title: Text(b['nombre'] ?? ''),
+                      trailing: TextButton(
+                        onPressed: () => _desbloquear(
+                          int.parse(b['id'].toString()),
+                        ),
+                        child: const Text('Desbloquear'),
+                      ),
+                    );
+                  },
+                ),
+    );
+  }
+}
+

@@ -13,7 +13,8 @@ class _ConoceScreenState extends State<ConoceScreen> {
   bool _cargando = true;
   int _corazones = 15;
 
-  static const String _fotoDefault = 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
+  static const String _fotoDefault =
+      'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
 
   @override
   void initState() {
@@ -47,15 +48,13 @@ class _ConoceScreenState extends State<ConoceScreen> {
     final candidato = _candidatos[_indiceActual];
     try {
       final res = await ApiService.darLike(int.parse(candidato['id'].toString()));
-      if (res['es_match'] == true) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('¡Match con ${candidato['nombre']}! 🎉'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
+      if (res['es_match'] == true && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('¡Match con ${candidato['nombre']}! 🎉'),
+            backgroundColor: Colors.green,
+          ),
+        );
       }
       setState(() {
         _corazones--;
@@ -74,6 +73,44 @@ class _ConoceScreenState extends State<ConoceScreen> {
     setState(() => _indiceActual++);
   }
 
+  Future<void> _bloquearUsuario(int usuarioId) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('¿Bloquear usuario?'),
+        content: const Text('No volverás a ver a esta persona.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Bloquear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmar == true) {
+      try {
+        await ApiService.bloquearUsuario(usuarioId);
+        if (mounted) {
+          setState(() => _indiceActual++);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Usuario bloqueado'), backgroundColor: Colors.green),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+          );
+        }
+      }
+    }
+  }
+
   String _simboloGenero(String? genero) {
     switch (genero) {
       case 'Hombre': return '♂';
@@ -90,9 +127,7 @@ class _ConoceScreenState extends State<ConoceScreen> {
         backgroundColor: Colors.black,
         child: Stack(
           children: [
-            InteractiveViewer(
-              child: Image.network(url, fit: BoxFit.contain),
-            ),
+            InteractiveViewer(child: Image.network(url, fit: BoxFit.contain)),
             Positioned(
               top: 8,
               right: 8,
@@ -110,7 +145,6 @@ class _ConoceScreenState extends State<ConoceScreen> {
   @override
   Widget build(BuildContext context) {
     if (_cargando) return const Center(child: CircularProgressIndicator());
-
     final hayUsuarios = _indiceActual < _candidatos.length;
 
     return SafeArea(
@@ -207,21 +241,34 @@ class _ConoceScreenState extends State<ConoceScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── FOTO PRINCIPAL ──
-              // ── FOTO PRINCIPAL ──
-GestureDetector(
-  onTap: () => _verFotoGrande(fotoUrl),
-  child: Container(
-    height: 380,
-    width: double.infinity,
-    color: Colors.black,
-    child: Image.network(
-      fotoUrl,
-      fit: BoxFit.contain, // ← La imagen se ve completa, sin recortes
-    ),
-  ),
-),
-              // ── INFO ──
+              Stack(
+                children: [
+                  GestureDetector(
+                    onTap: () => _verFotoGrande(fotoUrl),
+                    child: Container(
+                      height: 380,
+                      width: double.infinity,
+                      color: Colors.black,
+                      child: Image.network(fotoUrl, fit: BoxFit.contain),
+                    ),
+                  ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: GestureDetector(
+                      onTap: () => _bloquearUsuario(int.parse(u['id'].toString())),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: const BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.block, color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(
@@ -233,10 +280,7 @@ GestureDetector(
                       children: [
                         Text(
                           '$simbolo ${u['nombre'] ?? 'Sin nombre'}',
-                          style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                          ),
+                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(width: 8),
                         if (u['edad'] != null)
@@ -295,22 +339,13 @@ GestureDetector(
                     ],
                     if (u['biografia'] != null && u['biografia'].toString().isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      const Text(
-                        'Sobre mí',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                      ),
+                      const Text('Sobre mí', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                       const SizedBox(height: 6),
-                      Text(
-                        '${u['biografia']}',
-                        style: const TextStyle(fontSize: 14, height: 1.4),
-                      ),
+                      Text('${u['biografia']}', style: const TextStyle(fontSize: 14, height: 1.4)),
                     ],
                     if (intereses.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      const Text(
-                        'Intereses',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                      ),
+                      const Text('Intereses', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
@@ -324,20 +359,14 @@ GestureDetector(
                               color: Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(16),
                             ),
-                            child: Text(
-                              '$icono $nombre',
-                              style: const TextStyle(fontSize: 13),
-                            ),
+                            child: Text('$icono $nombre', style: const TextStyle(fontSize: 13)),
                           );
                         }).toList(),
                       ),
                     ],
                     if (fotos.length > 1) ...[
                       const SizedBox(height: 16),
-                      const Text(
-                        'Fotos',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                      ),
+                      const Text('Fotos', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                       const SizedBox(height: 8),
                       GridView.builder(
                         shrinkWrap: true,
@@ -378,10 +407,7 @@ GestureDetector(
         color: Colors.grey.shade100,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Text(
-        texto,
-        style: const TextStyle(fontSize: 12, color: Colors.black87),
-      ),
+      child: Text(texto, style: const TextStyle(fontSize: 12, color: Colors.black87)),
     );
   }
 
@@ -392,15 +418,9 @@ GestureDetector(
         children: [
           Icon(Icons.people_outline, size: 80, color: Colors.grey),
           SizedBox(height: 16),
-          Text(
-            'No hay más personas cerca',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
+          Text('No hay más personas cerca', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           SizedBox(height: 8),
-          Text(
-            'Vuelve más tarde para ver nuevos perfiles',
-            style: TextStyle(color: Colors.grey),
-          ),
+          Text('Vuelve más tarde para ver nuevos perfiles', style: TextStyle(color: Colors.grey)),
         ],
       ),
     );

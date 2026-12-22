@@ -50,6 +50,44 @@ class _ChatScreenState extends State<ChatScreen> {
 
   String _formatearNoLeidos(int n) => n > 4 ? '+4' : '$n';
 
+  Future<void> _bloquearUsuario(int usuarioId) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('¿Bloquear usuario?'),
+        content: const Text('No volverás a ver a esta persona en la app.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Bloquear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmar == true) {
+      try {
+        await ApiService.bloquearUsuario(usuarioId);
+        _cargar();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Usuario bloqueado'), backgroundColor: Colors.green),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+          );
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_cargando) return const Center(child: CircularProgressIndicator());
@@ -58,8 +96,7 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.chat_bubble_outline,
-                size: 80, color: Colors.grey.shade300),
+            Icon(Icons.chat_bubble_outline, size: 80, color: Colors.grey.shade300),
             const SizedBox(height: 16),
             Text(
               'Aún no tenés matches',
@@ -90,8 +127,7 @@ class _ChatScreenState extends State<ChatScreen> {
             final fotoUrl = m['foto_principal'] != null
                 ? 'http://192.168.59.200:3000${m['foto_principal']}'
                 : _fotoDefault;
-            final noLeidos =
-                int.tryParse(m['no_leidos']?.toString() ?? '0') ?? 0;
+            final noLeidos = int.tryParse(m['no_leidos']?.toString() ?? '0') ?? 0;
 
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
@@ -136,8 +172,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   children: [
                     if (noLeidos > 0)
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: const BoxDecoration(
                           color: Colors.red,
                           shape: BoxShape.circle,
@@ -151,8 +186,25 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
                         ),
                       ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right),
+                    PopupMenuButton<String>(
+                      onSelected: (value) {
+                        if (value == 'bloquear') {
+                          _bloquearUsuario(int.parse(m['usuario_id'].toString()));
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        const PopupMenuItem(
+                          value: 'bloquear',
+                          child: Row(
+                            children: [
+                              Icon(Icons.block, color: Colors.red),
+                              SizedBox(width: 8),
+                              Text('Bloquear', style: TextStyle(color: Colors.red)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
                 onTap: () async {
@@ -322,8 +374,7 @@ class _ChatDetalleState extends State<ChatDetalle> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Elegí un emoji',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const Text('Elegí un emoji', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -358,8 +409,7 @@ class _ChatDetalleState extends State<ChatDetalle> {
     await Clipboard.setData(ClipboardData(text: texto));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Mensaje copiado'), duration: Duration(seconds: 1)),
+        const SnackBar(content: Text('Mensaje copiado'), duration: Duration(seconds: 1)),
       );
     }
   }
@@ -377,6 +427,44 @@ class _ChatDetalleState extends State<ChatDetalle> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('No se pudo abrir: $url')),
         );
+      }
+    }
+  }
+
+  Future<void> _bloquearUsuario() async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('¿Bloquear usuario?'),
+        content: const Text('No volverás a ver a esta persona en la app.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Bloquear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmar == true) {
+      try {
+        await ApiService.bloquearUsuario(widget.usuarioId);
+        if (mounted) {
+          Navigator.pop(context);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Usuario bloqueado'), backgroundColor: Colors.green),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+          );
+        }
       }
     }
   }
@@ -462,6 +550,25 @@ class _ChatDetalleState extends State<ChatDetalle> {
             ),
           ),
         ),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (value) {
+              if (value == 'bloquear') _bloquearUsuario();
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'bloquear',
+                child: Row(
+                  children: [
+                    Icon(Icons.block, color: Colors.red),
+                    SizedBox(width: 8),
+                    Text('Bloquear', style: TextStyle(color: Colors.red)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
           child: Container(color: const Color(0xFFF0F0F0), height: 1),
@@ -489,14 +596,12 @@ class _ChatDetalleState extends State<ChatDetalle> {
                   final contenido = m['contenido'] ?? '';
 
                   return Align(
-                    alignment:
-                        esMio ? Alignment.centerRight : Alignment.centerLeft,
+                    alignment: esMio ? Alignment.centerRight : Alignment.centerLeft,
                     child: GestureDetector(
                       onLongPress: () => _copiarMensaje(contenido),
                       child: Container(
                         margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         decoration: BoxDecoration(
                           color: esMio ? const Color(0xFFFF8A8A) : Colors.white,
                           borderRadius: BorderRadius.only(
@@ -563,8 +668,7 @@ class _ChatDetalleState extends State<ChatDetalle> {
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.emoji_emotions_outlined,
-                      color: Color(0xFFFF8A8A)),
+                  icon: const Icon(Icons.emoji_emotions_outlined, color: Color(0xFFFF8A8A)),
                   onPressed: _mostrarEmojis,
                   style: IconButton.styleFrom(
                     backgroundColor: const Color(0xFFFFF0F2),
@@ -584,8 +688,7 @@ class _ChatDetalleState extends State<ChatDetalle> {
                       ),
                       filled: true,
                       fillColor: Colors.grey.shade100,
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 10),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     ),
                   ),
                 ),

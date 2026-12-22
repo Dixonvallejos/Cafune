@@ -15,6 +15,10 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   final _nameController = TextEditingController();
 
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  final _nameFocus = FocusNode();
+
   bool _isLoading = false;
   bool _esLogin = true;
 
@@ -23,7 +27,6 @@ class _LoginScreenState extends State<LoginScreen> {
   static const Color _textoOscuro = Color(0xFF333333);
 
   Future<void> _procesarFormulario() async {
-    // Validación
     if (_emailController.text.isEmpty ||
         _passwordController.text.isEmpty ||
         (!_esLogin && _nameController.text.isEmpty)) {
@@ -37,28 +40,17 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       if (_esLogin) {
-        // ── LOGIN REAL ──
-        final data = await ApiService.login(
+        await ApiService.login(
           email: _emailController.text.trim(),
           password: _passwordController.text,
         );
-
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Bienvenido, ${data['usuario']?['nombre'] ?? ''}'),
-              backgroundColor: Colors.green,
-            ),
-          );
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(builder: (context) => const HomeScreen()),
           );
         }
       } else {
-        // ── REGISTRO REAL ──
-        // Nota: el backend requiere todos los campos, así que enviamos valores
-        // por defecto que luego se actualizan en el Onboarding.
         await ApiService.registro(
           email: _emailController.text.trim(),
           password: _passwordController.text,
@@ -68,7 +60,6 @@ class _LoginScreenState extends State<LoginScreen> {
           orientacion: 'Heterosexual',
           busca: 'Todos',
         );
-
         if (mounted) {
           Navigator.pushReplacement(
             context,
@@ -80,15 +71,71 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         final msg = e.toString().replaceAll('Exception: ', '');
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $msg'),
-            backgroundColor: Colors.redAccent,
-          ),
+          SnackBar(content: Text(msg), backgroundColor: Colors.redAccent),
         );
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  void _mostrarRecuperarCuenta() {
+    final emailCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Recuperar cuenta'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Ingresá tu correo y te enviaremos un enlace para restablecer tu contraseña.',
+              style: TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: emailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'Correo electrónico',
+                prefixIcon: Icon(Icons.email_outlined),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(context);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Se envió un enlace a ${emailCtrl.text.isEmpty ? 'tu correo' : emailCtrl.text}'),
+                  backgroundColor: Colors.green,
+                ),
+              );
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: _coralSuave),
+            child: const Text('Enviar enlace', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    _nameController.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
+    _nameFocus.dispose();
+    super.dispose();
   }
 
   @override
@@ -176,18 +223,38 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 30),
                           if (!_esLogin) ...[
-                            _inputDecente('Nombre completo', Icons.person_outline, _nameController),
+                            TextField(
+                              controller: _nameController,
+                              focusNode: _nameFocus,
+                              textInputAction: TextInputAction.next,
+                              onSubmitted: (_) => _emailFocus.requestFocus(),
+                              decoration: _decoracionInput('Nombre completo', Icons.person_outline),
+                            ),
                             const SizedBox(height: 16),
                           ],
-                          _inputDecente('Correo electrónico', Icons.email_outlined, _emailController, keyboard: TextInputType.emailAddress),
+                          TextField(
+                            controller: _emailController,
+                            focusNode: _emailFocus,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => _passwordFocus.requestFocus(),
+                            decoration: _decoracionInput('Correo electrónico', Icons.email_outlined),
+                          ),
                           const SizedBox(height: 16),
-                          _inputDecente('Contraseña', Icons.lock_outline, _passwordController, obscure: true),
+                          TextField(
+                            controller: _passwordController,
+                            focusNode: _passwordFocus,
+                            obscureText: true,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) => _procesarFormulario(),
+                            decoration: _decoracionInput('Contraseña', Icons.lock_outline),
+                          ),
                           const SizedBox(height: 10),
                           if (_esLogin)
                             Align(
                               alignment: Alignment.centerRight,
                               child: TextButton(
-                                onPressed: () {},
+                                onPressed: _mostrarRecuperarCuenta,
                                 child: const Text(
                                   '¿Olvidaste tu contraseña?',
                                   style: TextStyle(color: _coralSuave, fontSize: 13),
@@ -256,30 +323,25 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _inputDecente(String label, IconData icono, TextEditingController controller, {bool obscure = false, TextInputType keyboard = TextInputType.text}) {
-    return TextField(
-      controller: controller,
-      obscureText: obscure,
-      keyboardType: keyboard,
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
-        prefixIcon: Icon(icono, color: Colors.grey.shade400, size: 22),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: Colors.grey.shade200),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: Colors.grey.shade200),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: _coralSuave, width: 2),
-        ),
-        filled: true,
-        fillColor: Colors.grey.shade50,
+  InputDecoration _decoracionInput(String label, IconData icono) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+      prefixIcon: Icon(icono, color: Colors.grey.shade400, size: 22),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: Colors.grey.shade200),
       ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: Colors.grey.shade200),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: _coralSuave, width: 2),
+      ),
+      filled: true,
+      fillColor: Colors.grey.shade50,
     );
   }
 
