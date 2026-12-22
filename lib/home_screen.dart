@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+
 import 'services/api_service.dart';
 import 'conoce_screen.dart';
 import 'chat_screen.dart';
@@ -20,6 +22,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _totalNoLeidos = 0;
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSub;
+  Timer? _wsRetryTimer;
   OverlayEntry? _notifEntry;
   final List<Map<String, dynamic>> _notificacionesPendientes = [];
 
@@ -35,9 +38,9 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _conectarWebSocket();
-    // Polling de respaldo cada 60s (casi nunca se usa si WS funciona)
+    // Polling de respaldo corto por si el WebSocket se desconecta.
     _notifTimer = Timer.periodic(
-      const Duration(seconds: 60),
+      const Duration(seconds: 10),
       (_) => _verificarNotificaciones(),
     );
   }
@@ -47,45 +50,56 @@ class _HomeScreenState extends State<HomeScreen> {
     _wsChannel = ApiService.conectarWS();
     if (_wsChannel == null) return;
 
-    _wsSub = _wsChannel!.stream.listen((data) async {
-      try {
-        final msg = jsonDecode(data);
-        if (msg['type'] == 'mensaje_nuevo') {
-          final mensaje = msg['mensaje'];
-          final matchId = msg['matchId'];
+    _wsSub = _wsChannel!.stream.listen(
+      (data) async {
+        try {
+          final msg = jsonDecode(data);
+          if (msg['type'] == 'mensaje_nuevo') {
+            final mensaje = msg['mensaje'];
+            final matchId = msg['matchId'];
 
-          // Si estás en Chat, no mostrar notificación
-          if (_indiceActual == 3) return;
+            if (_indiceActual == 3) return;
 
-          // Buscar datos del match (rápido: solo memoria si lo tenemos)
-          // Hacemos una petición corta para obtener la foto y el nombre
-          final matches = await ApiService.obtenerMatches();
-          dynamic match;
-          for (final m in matches) {
-            if (m['match_id'].toString() == matchId.toString()) {
-              match = m;
-              break;
+            final matches = await ApiService.obtenerMatches();
+            dynamic match;
+            for (final m in matches) {
+              if (m['match_id'].toString() == matchId.toString()) {
+                match = m;
+                break;
+              }
+            }
+
+            if (match != null && mensaje != null) {
+              final nueva = {
+                'nombre': match['nombre'],
+                'foto': match['foto_principal'],
+                'mensaje': mensaje['contenido'] ?? 'Te escribió',
+                'usuario_id': match['usuario_id'],
+              };
+              if (!_notificacionesPendientes.any(
+                (e) =>
+                    e['usuario_id'] == nueva['usuario_id'] &&
+                    e['mensaje'] == nueva['mensaje'],
+              )) {
+                _notificacionesPendientes.add(nueva);
+              }
+              _mostrarNotificaciones();
             }
           }
+        } catch (_) {}
+      },
+      onDone: _programarReconexionWebSocket,
+      onError: (_) => _programarReconexionWebSocket(),
+    );
+  }
 
-          if (match != null && mensaje != null) {
-            final nueva = {
-              'nombre': match['nombre'],
-              'foto': match['foto_principal'],
-              'mensaje': mensaje['contenido'] ?? 'Te escribió',
-              'usuario_id': match['usuario_id'],
-            };
-            if (!_notificacionesPendientes.any(
-              (e) =>
-                  e['usuario_id'] == nueva['usuario_id'] &&
-                  e['mensaje'] == nueva['mensaje'],
-            )) {
-              _notificacionesPendientes.add(nueva);
-            }
-            _mostrarNotificaciones();
-          }
-        }
-      } catch (_) {}
+  void _programarReconexionWebSocket() {
+    if (!mounted) return;
+    _wsRetryTimer?.cancel();
+    _wsRetryTimer = Timer(const Duration(seconds: 3), () {
+      _wsSub?.cancel();
+      _wsChannel?.sink.close();
+      _conectarWebSocket();
     });
   }
 
@@ -93,6 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _wsSub?.cancel();
     _wsChannel?.sink.close();
+    _wsRetryTimer?.cancel();
     _notifTimer?.cancel();
     _notifEntry?.remove();
     super.dispose();
@@ -260,7 +275,11 @@ class _BarraAmigable extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = [
       (Icons.person_outline_rounded, Icons.person_rounded, 'Perfil'),
-      (Icons.local_fire_department_outlined, Icons.local_fire_department_rounded, 'Conoce'),
+      (
+        Icons.local_fire_department_outlined,
+        Icons.local_fire_department_rounded,
+        'Conoce',
+      ),
       (Icons.favorite_border_rounded, Icons.favorite_rounded, 'Likes'),
       (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chat'),
       (Icons.settings_outlined, Icons.settings_rounded, 'Ajustes'),
@@ -294,8 +313,10 @@ class _BarraAmigable extends StatelessWidget {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 250),
                     curve: Curves.easeOutCubic,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: activo
                           ? _coral.withValues(alpha: 0.15)
@@ -315,8 +336,9 @@ class _BarraAmigable extends StatelessWidget {
                           items[i].$3,
                           style: TextStyle(
                             fontSize: 10,
-                            fontWeight:
-                                activo ? FontWeight.bold : FontWeight.w500,
+                            fontWeight: activo
+                                ? FontWeight.bold
+                                : FontWeight.w500,
                             color: activo ? _coral : _gris,
                           ),
                         ),
@@ -371,7 +393,10 @@ class _LikesVisitasScreenState extends State<LikesVisitasScreen>
       if (mounted) {
         setState(() => _cargando = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
     }
@@ -395,15 +420,17 @@ class _LikesVisitasScreenState extends State<LikesVisitasScreen>
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Like enviado')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Like enviado')));
       }
       _cargar();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
     }
@@ -604,10 +631,7 @@ class _LikesVisitasScreenState extends State<LikesVisitasScreen>
                         children: [
                           Icon(Icons.block, color: Colors.red),
                           SizedBox(width: 8),
-                          Text(
-                            'Bloquear',
-                            style: TextStyle(color: Colors.red),
-                          ),
+                          Text('Bloquear', style: TextStyle(color: Colors.red)),
                         ],
                       ),
                     ),
@@ -660,9 +684,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _cargando = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error cargando perfil: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error cargando perfil: $e')));
       }
     }
   }
@@ -682,10 +705,14 @@ class _PerfilScreenState extends State<PerfilScreen> {
 
   String _simboloGenero(String? genero) {
     switch (genero) {
-      case 'Hombre': return '♂';
-      case 'Mujer': return '♀';
-      case 'No binario': return '⚧';
-      default: return '○';
+      case 'Hombre':
+        return '♂';
+      case 'Mujer':
+        return '♀';
+      case 'No binario':
+        return '⚧';
+      default:
+        return '○';
     }
   }
 
@@ -701,9 +728,9 @@ class _PerfilScreenState extends State<PerfilScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(esPerfil
-                  ? 'Foto de perfil actualizada'
-                  : 'Foto subida'),
+              content: Text(
+                esPerfil ? 'Foto de perfil actualizada' : 'Foto subida',
+              ),
               backgroundColor: Colors.green,
             ),
           );
@@ -712,7 +739,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error al subir foto: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(
+            content: Text('Error al subir foto: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
     } finally {
@@ -727,7 +757,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
         title: const Text('Borrar foto'),
         content: const Text('¿Estás seguro de que quieres borrar esta foto?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
@@ -744,13 +777,19 @@ class _PerfilScreenState extends State<PerfilScreen> {
       await _cargar();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Foto borrada'), backgroundColor: Colors.green),
+          const SnackBar(
+            content: Text('Foto borrada'),
+            backgroundColor: Colors.green,
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error al borrar foto: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(
+            content: Text('Error al borrar foto: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
     }
@@ -759,7 +798,9 @@ class _PerfilScreenState extends State<PerfilScreen> {
   Future<void> _editarPerfil() async {
     final nombreCtrl = TextEditingController(text: _perfil!['nombre'] ?? '');
     final bioCtrl = TextEditingController(text: _perfil!['biografia'] ?? '');
-    final ubicacionCtrl = TextEditingController(text: _perfil!['ubicacion_texto'] ?? '');
+    final ubicacionCtrl = TextEditingController(
+      text: _perfil!['ubicacion_texto'] ?? '',
+    );
     String? genero = _perfil!['genero'];
     String? orientacion = _perfil!['orientacion'];
     String? busca = _perfil!['busca'];
@@ -778,7 +819,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: nombreCtrl, decoration: const InputDecoration(labelText: 'Nombre')),
+                TextField(
+                  controller: nombreCtrl,
+                  decoration: const InputDecoration(labelText: 'Nombre'),
+                ),
                 const SizedBox(height: 12),
                 InkWell(
                   onTap: () async {
@@ -786,11 +830,15 @@ class _PerfilScreenState extends State<PerfilScreen> {
                       context: context,
                       initialDate: fechaNacimiento ?? DateTime(2000),
                       firstDate: DateTime(1950),
-                      lastDate: DateTime.now().subtract(const Duration(days: 365 * 18)),
+                      lastDate: DateTime.now().subtract(
+                        const Duration(days: 365 * 18),
+                      ),
                       builder: (context, child) {
                         return Theme(
                           data: Theme.of(context).copyWith(
-                            colorScheme: const ColorScheme.light(primary: Color(0xFFFF8A8A)),
+                            colorScheme: const ColorScheme.light(
+                              primary: Color(0xFFFF8A8A),
+                            ),
                           ),
                           child: child!,
                         );
@@ -813,11 +861,24 @@ class _PerfilScreenState extends State<PerfilScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                TextField(controller: bioCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Biografía')),
+                TextField(
+                  controller: bioCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Biografía'),
+                ),
                 const SizedBox(height: 12),
-                TextField(controller: ubicacionCtrl, decoration: const InputDecoration(labelText: 'Ubicación')),
+                TextField(
+                  controller: ubicacionCtrl,
+                  decoration: const InputDecoration(labelText: 'Ubicación'),
+                ),
                 const SizedBox(height: 16),
-                const Align(alignment: Alignment.centerLeft, child: Text('Género', style: TextStyle(fontWeight: FontWeight.bold))),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Género',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
                 Wrap(
                   spacing: 8,
                   children: ['Hombre', 'Mujer', 'No binario', 'Otro'].map((g) {
@@ -829,19 +890,39 @@ class _PerfilScreenState extends State<PerfilScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 16),
-                const Align(alignment: Alignment.centerLeft, child: Text('Orientación', style: TextStyle(fontWeight: FontWeight.bold))),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Orientación',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
                 Wrap(
                   spacing: 8,
-                  children: ['Heterosexual', 'Gay', 'Lesbiana', 'Bisexual', 'Pansexual'].map((o) {
-                    return ChoiceChip(
-                      label: Text(o),
-                      selected: orientacion == o,
-                      onSelected: (val) => setStateDialog(() => orientacion = o),
-                    );
-                  }).toList(),
+                  children:
+                      [
+                        'Heterosexual',
+                        'Gay',
+                        'Lesbiana',
+                        'Bisexual',
+                        'Pansexual',
+                      ].map((o) {
+                        return ChoiceChip(
+                          label: Text(o),
+                          selected: orientacion == o,
+                          onSelected: (val) =>
+                              setStateDialog(() => orientacion = o),
+                        );
+                      }).toList(),
                 ),
                 const SizedBox(height: 16),
-                const Align(alignment: Alignment.centerLeft, child: Text('Busca', style: TextStyle(fontWeight: FontWeight.bold))),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Busca',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
                 Wrap(
                   spacing: 8,
                   children: ['Hombres', 'Mujeres', 'Todos'].map((b) {
@@ -853,7 +934,13 @@ class _PerfilScreenState extends State<PerfilScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 16),
-                const Align(alignment: Alignment.centerLeft, child: Text('Intención', style: TextStyle(fontWeight: FontWeight.bold))),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Intención',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
                 Wrap(
                   spacing: 8,
                   children: ['seria', 'casual', 'amistad'].map((i) {
@@ -865,23 +952,44 @@ class _PerfilScreenState extends State<PerfilScreen> {
                   }).toList(),
                 ),
                 const SizedBox(height: 16),
-                const Align(alignment: Alignment.centerLeft, child: Text('Estado civil', style: TextStyle(fontWeight: FontWeight.bold))),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Estado civil',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
                 Wrap(
                   spacing: 8,
-                  children: ['Soltero/a', 'En pareja', 'Casado/a', 'Divorciado/a', 'Viudo/a', 'Prefiero no decirlo'].map((e) {
-                    return ChoiceChip(
-                      label: Text(e),
-                      selected: estadoCivil == e,
-                      onSelected: (val) => setStateDialog(() => estadoCivil = e),
-                    );
-                  }).toList(),
+                  children:
+                      [
+                        'Soltero/a',
+                        'En pareja',
+                        'Casado/a',
+                        'Divorciado/a',
+                        'Viudo/a',
+                        'Prefiero no decirlo',
+                      ].map((e) {
+                        return ChoiceChip(
+                          label: Text(e),
+                          selected: estadoCivil == e,
+                          onSelected: (val) =>
+                              setStateDialog(() => estadoCivil = e),
+                        );
+                      }).toList(),
                 ),
               ],
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-            ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Guardar')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Guardar'),
+            ),
           ],
         ),
       ),
@@ -891,7 +999,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
       try {
         String? fechaFormateada;
         if (fechaNacimiento != null) {
-          fechaFormateada = '${fechaNacimiento!.year.toString().padLeft(4, '0')}-'
+          fechaFormateada =
+              '${fechaNacimiento!.year.toString().padLeft(4, '0')}-'
               '${fechaNacimiento!.month.toString().padLeft(2, '0')}-'
               '${fechaNacimiento!.day.toString().padLeft(2, '0')}';
         }
@@ -910,13 +1019,19 @@ class _PerfilScreenState extends State<PerfilScreen> {
         await _cargar();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Perfil actualizado'), backgroundColor: Colors.green),
+            const SnackBar(
+              content: Text('Perfil actualizado'),
+              backgroundColor: Colors.green,
+            ),
           );
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+            SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: Colors.redAccent,
+            ),
           );
         }
       }
@@ -963,7 +1078,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
   @override
   Widget build(BuildContext context) {
     if (_cargando) return const Center(child: CircularProgressIndicator());
-    if (_perfil == null) return const Center(child: Text('No se pudo cargar el perfil'));
+    if (_perfil == null)
+      return const Center(child: Text('No se pudo cargar el perfil'));
 
     final fotos = (_perfil!['fotos'] as List?) ?? [];
     final intereses = (_perfil!['intereses'] as List?) ?? [];
@@ -989,11 +1105,17 @@ class _PerfilScreenState extends State<PerfilScreen> {
                       height: 140,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFFF8A8A), width: 4),
+                        border: Border.all(
+                          color: const Color(0xFFFF8A8A),
+                          width: 4,
+                        ),
                       ),
                       child: ClipOval(
                         child: fotoPerfil != null
-                            ? Image.network('http://192.168.59.200:3000$fotoPerfil', fit: BoxFit.cover)
+                            ? Image.network(
+                                'http://192.168.59.200:3000$fotoPerfil',
+                                fit: BoxFit.cover,
+                              )
                             : Image.network(_fotoDefault, fit: BoxFit.cover),
                       ),
                     ),
@@ -1002,7 +1124,9 @@ class _PerfilScreenState extends State<PerfilScreen> {
                     bottom: 0,
                     right: 0,
                     child: GestureDetector(
-                      onTap: _subiendo ? null : () => _subirFoto(esPerfil: true),
+                      onTap: _subiendo
+                          ? null
+                          : () => _subirFoto(esPerfil: true),
                       child: Container(
                         padding: const EdgeInsets.all(6),
                         decoration: const BoxDecoration(
@@ -1013,9 +1137,16 @@ class _PerfilScreenState extends State<PerfilScreen> {
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
                               )
-                            : const Icon(Icons.camera_alt, color: Colors.white, size: 18),
+                            : const Icon(
+                                Icons.camera_alt,
+                                color: Colors.white,
+                                size: 18,
+                              ),
                       ),
                     ),
                   ),
@@ -1024,14 +1155,19 @@ class _PerfilScreenState extends State<PerfilScreen> {
                       top: 0,
                       left: 0,
                       child: GestureDetector(
-                        onTap: () => _borrarFoto(int.parse(fotoPerfilId.toString())),
+                        onTap: () =>
+                            _borrarFoto(int.parse(fotoPerfilId.toString())),
                         child: Container(
                           padding: const EdgeInsets.all(4),
                           decoration: const BoxDecoration(
                             color: Colors.black54,
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.delete, color: Colors.white, size: 18),
+                          child: const Icon(
+                            Icons.delete,
+                            color: Colors.white,
+                            size: 18,
+                          ),
                         ),
                       ),
                     ),
@@ -1040,7 +1176,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
               const SizedBox(height: 16),
               Text(
                 '$simbolo ${_perfil!['nombre'] ?? 'Sin nombre'}${edad > 0 ? ', $edad' : ''}',
-                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               if (_perfil!['ubicacion_texto'] != null)
                 Text('📍 ${_perfil!['ubicacion_texto']}'),
@@ -1052,11 +1191,15 @@ class _PerfilScreenState extends State<PerfilScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFFF8A8A),
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
-              if (_perfil!['biografia'] != null && _perfil!['biografia'].toString().isNotEmpty)
+              if (_perfil!['biografia'] != null &&
+                  _perfil!['biografia'].toString().isNotEmpty)
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -1064,7 +1207,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: Colors.grey.shade100),
                   ),
-                  child: Text(_perfil!['biografia'], textAlign: TextAlign.center),
+                  child: Text(
+                    _perfil!['biografia'],
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               const SizedBox(height: 16),
               Container(
@@ -1081,7 +1227,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
                     _filaInfo('Busca', _perfil!['busca'] ?? '-'),
                     _filaInfo('Intención', _perfil!['intencion'] ?? '-'),
                     _filaInfo('Estado civil', _perfil!['estado_civil'] ?? '-'),
-                    _filaInfo('Corazones', '❤️ ${_perfil!['corazones']}/${_perfil!['corazones_max']}'),
+                    _filaInfo(
+                      'Corazones',
+                      '❤️ ${_perfil!['corazones']}/${_perfil!['corazones_max']}',
+                    ),
                   ],
                 ),
               ),
@@ -1089,19 +1238,27 @@ class _PerfilScreenState extends State<PerfilScreen> {
               if (intereses.isNotEmpty) ...[
                 const Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('Mis intereses', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  child: Text(
+                    'Mis intereses',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: intereses.map((i) => Chip(label: Text(i['nombre']))).toList(),
+                  children: intereses
+                      .map((i) => Chip(label: Text(i['nombre'])))
+                      .toList(),
                 ),
               ],
               const SizedBox(height: 16),
               const Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Mis fotos', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                child: Text(
+                  'Mis fotos',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
               ),
               const SizedBox(height: 8),
               GridView.builder(
@@ -1140,7 +1297,11 @@ class _PerfilScreenState extends State<PerfilScreen> {
                                 color: Colors.black54,
                                 shape: BoxShape.circle,
                               ),
-                              child: const Icon(Icons.delete, color: Colors.white, size: 16),
+                              child: const Icon(
+                                Icons.delete,
+                                color: Colors.white,
+                                size: 16,
+                              ),
                             ),
                           ),
                         ),
@@ -1177,7 +1338,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(etiqueta, style: const TextStyle(color: Colors.grey, fontSize: 14)),
+          Text(
+            etiqueta,
+            style: const TextStyle(color: Colors.grey, fontSize: 14),
+          ),
           Text(valor, style: const TextStyle(fontWeight: FontWeight.w500)),
         ],
       ),
@@ -1198,7 +1362,10 @@ class AjustesScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Ajustes', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+            const Text(
+              'Ajustes',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 24),
             ListTile(
               leading: const Icon(Icons.logout, color: Colors.red),
@@ -1216,9 +1383,7 @@ class AjustesScreen extends StatelessWidget {
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(
-                    builder: (_) => const BloqueadosScreen(),
-                  ),
+                  MaterialPageRoute(builder: (_) => const BloqueadosScreen()),
                 );
               },
             ),
@@ -1312,38 +1477,34 @@ class _BloqueadosScreenState extends State<BloqueadosScreen> {
       body: _cargando
           ? const Center(child: CircularProgressIndicator())
           : _bloqueados.isEmpty
-              ? const Center(
-                  child: Text('No tenés usuarios bloqueados'),
-                )
-              : ListView.builder(
-                  itemCount: _bloqueados.length,
-                  itemBuilder: (context, i) {
-                    final b = _bloqueados[i];
-                    final fotoUrl = b['foto_principal'] != null
-                        ? 'http://192.168.59.200:3000${b['foto_principal']}'
-                        : 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
+          ? const Center(child: Text('No tenés usuarios bloqueados'))
+          : ListView.builder(
+              itemCount: _bloqueados.length,
+              itemBuilder: (context, i) {
+                final b = _bloqueados[i];
+                final fotoUrl = b['foto_principal'] != null
+                    ? 'http://192.168.59.200:3000${b['foto_principal']}'
+                    : 'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
 
-                    return ListTile(
-                      leading: ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
-                        child: Image.network(
-                          fotoUrl,
-                          width: 40,
-                          height: 40,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      title: Text(b['nombre'] ?? ''),
-                      trailing: TextButton(
-                        onPressed: () => _desbloquear(
-                          int.parse(b['id'].toString()),
-                        ),
-                        child: const Text('Desbloquear'),
-                      ),
-                    );
-                  },
-                ),
+                return ListTile(
+                  leading: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Image.network(
+                      fotoUrl,
+                      width: 40,
+                      height: 40,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  title: Text(b['nombre'] ?? ''),
+                  trailing: TextButton(
+                    onPressed: () =>
+                        _desbloquear(int.parse(b['id'].toString())),
+                    child: const Text('Desbloquear'),
+                  ),
+                );
+              },
+            ),
     );
   }
 }
-

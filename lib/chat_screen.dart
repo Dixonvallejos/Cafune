@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+
 import 'services/api_service.dart';
 import 'perfil_publico_screen.dart';
 
@@ -17,6 +19,9 @@ class _ChatScreenState extends State<ChatScreen> {
   List<dynamic> _matches = [];
   bool _cargando = true;
   Timer? _timer;
+  Timer? _wsRetryTimer;
+  WebSocketChannel? _wsChannel;
+  StreamSubscription<dynamic>? _wsSub;
 
   static const String _fotoDefault =
       'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
@@ -25,13 +30,46 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _cargar();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _cargar());
+    _conectarWebSocket();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _cargar());
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _wsRetryTimer?.cancel();
+    _wsSub?.cancel();
+    _wsChannel?.sink.close();
     super.dispose();
+  }
+
+  Future<void> _conectarWebSocket() async {
+    await ApiService.cargarToken();
+    _wsChannel = ApiService.conectarWS();
+    if (_wsChannel == null) return;
+
+    _wsSub = _wsChannel!.stream.listen(
+      (data) {
+        try {
+          final msg = jsonDecode(data);
+          if (msg['type'] == 'mensaje_nuevo' && mounted) {
+            _cargar();
+          }
+        } catch (_) {}
+      },
+      onDone: _programarReconexionWebSocket,
+      onError: (_) => _programarReconexionWebSocket(),
+    );
+  }
+
+  void _programarReconexionWebSocket() {
+    if (!mounted) return;
+    _wsRetryTimer?.cancel();
+    _wsRetryTimer = Timer(const Duration(seconds: 3), () {
+      _wsSub?.cancel();
+      _wsChannel?.sink.close();
+      _conectarWebSocket();
+    });
   }
 
   Future<void> _cargar() async {
@@ -75,13 +113,19 @@ class _ChatScreenState extends State<ChatScreen> {
         _cargar();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Usuario bloqueado'), backgroundColor: Colors.green),
+            const SnackBar(
+              content: Text('Usuario bloqueado'),
+              backgroundColor: Colors.green,
+            ),
           );
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+            SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: Colors.redAccent,
+            ),
           );
         }
       }
@@ -96,7 +140,11 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.chat_bubble_outline, size: 80, color: Colors.grey.shade300),
+            Icon(
+              Icons.chat_bubble_outline,
+              size: 80,
+              color: Colors.grey.shade300,
+            ),
             const SizedBox(height: 16),
             Text(
               'Aún no tenés matches',
@@ -127,7 +175,8 @@ class _ChatScreenState extends State<ChatScreen> {
             final fotoUrl = m['foto_principal'] != null
                 ? 'http://192.168.59.200:3000${m['foto_principal']}'
                 : _fotoDefault;
-            final noLeidos = int.tryParse(m['no_leidos']?.toString() ?? '0') ?? 0;
+            final noLeidos =
+                int.tryParse(m['no_leidos']?.toString() ?? '0') ?? 0;
 
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
@@ -172,7 +221,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   children: [
                     if (noLeidos > 0)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         decoration: const BoxDecoration(
                           color: Colors.red,
                           shape: BoxShape.circle,
@@ -189,7 +241,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     PopupMenuButton<String>(
                       onSelected: (value) {
                         if (value == 'bloquear') {
-                          _bloquearUsuario(int.parse(m['usuario_id'].toString()));
+                          _bloquearUsuario(
+                            int.parse(m['usuario_id'].toString()),
+                          );
                         }
                       },
                       itemBuilder: (context) => [
@@ -199,7 +253,10 @@ class _ChatScreenState extends State<ChatScreen> {
                             children: [
                               Icon(Icons.block, color: Colors.red),
                               SizedBox(width: 8),
-                              Text('Bloquear', style: TextStyle(color: Colors.red)),
+                              Text(
+                                'Bloquear',
+                                style: TextStyle(color: Colors.red),
+                              ),
                             ],
                           ),
                         ),
@@ -257,12 +314,41 @@ class _ChatDetalleState extends State<ChatDetalle> {
   int? _miId;
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSub;
+  Timer? _wsRetryTimer;
 
   static const List<String> _emojis = [
-    '😀', '😂', '😍', '🥰', '😘', '😎', '🤔', '😅',
-    '😭', '😡', '🥳', '🤗', '😴', '🤤', '🙃', '😇',
-    '❤️', '💕', '💖', '💘', '💔', '👍', '👎', '👏',
-    '🙏', '💪', '🎉', '🔥', '✨', '🌟', '💯', '🍕',
+    '😀',
+    '😂',
+    '😍',
+    '🥰',
+    '😘',
+    '😎',
+    '🤔',
+    '😅',
+    '😭',
+    '😡',
+    '🥳',
+    '🤗',
+    '😴',
+    '🤤',
+    '🙃',
+    '😇',
+    '❤️',
+    '💕',
+    '💖',
+    '💘',
+    '💔',
+    '👍',
+    '👎',
+    '👏',
+    '🙏',
+    '💪',
+    '🎉',
+    '🔥',
+    '✨',
+    '🌟',
+    '💯',
+    '🍕',
   ];
 
   @override
@@ -271,7 +357,7 @@ class _ChatDetalleState extends State<ChatDetalle> {
     _cargarId();
     _cargar();
     _conectarWebSocket();
-    _timer = Timer.periodic(const Duration(seconds: 60), (_) => _cargar());
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _cargar());
   }
 
   Future<void> _cargarId() async {
@@ -283,47 +369,65 @@ class _ChatDetalleState extends State<ChatDetalle> {
     _wsChannel = ApiService.conectarWS();
     if (_wsChannel == null) return;
 
-    _wsChannel!.sink.add(jsonEncode({
-      'type': 'suscribir',
-      'matchIds': [widget.matchId],
-    }));
+    _wsChannel!.sink.add(
+      jsonEncode({
+        'type': 'suscribir',
+        'matchIds': [widget.matchId],
+      }),
+    );
 
-    _wsSub = _wsChannel!.stream.listen((data) {
-      try {
-        final msg = jsonDecode(data);
-        if (msg['type'] == 'mensaje_nuevo' && msg['matchId'] == widget.matchId) {
-          final nuevo = msg['mensaje'];
-          if (nuevo != null) {
-            final yaEsta = _mensajes.any((m) => m['id'] == nuevo['id']);
-            if (!yaEsta) {
-              setState(() {
-                _mensajes.add({
-                  'id': nuevo['id'],
-                  'contenido': nuevo['contenido'],
-                  'de_usuario_id': nuevo['de_usuario_id'],
-                  'de_nombre': nuevo['de_nombre'] ?? '',
-                  'creado_en': nuevo['creado_en'],
+    _wsSub = _wsChannel!.stream.listen(
+      (data) {
+        try {
+          final msg = jsonDecode(data);
+          if (msg['type'] == 'mensaje_nuevo' &&
+              msg['matchId'].toString() == widget.matchId.toString()) {
+            final nuevo = msg['mensaje'];
+            if (nuevo != null) {
+              final yaEsta = _mensajes.any((m) => m['id'] == nuevo['id']);
+              if (!yaEsta) {
+                setState(() {
+                  _mensajes.add({
+                    'id': nuevo['id'],
+                    'contenido': nuevo['contenido'],
+                    'de_usuario_id': nuevo['de_usuario_id'],
+                    'de_nombre': nuevo['de_nombre'] ?? '',
+                    'creado_en': nuevo['creado_en'],
+                  });
                 });
-              });
-              Future.delayed(const Duration(milliseconds: 100), () {
-                if (_scrollCtrl.hasClients) {
-                  _scrollCtrl.animateTo(
-                    _scrollCtrl.position.maxScrollExtent,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOut,
-                  );
-                }
-              });
+                Future.delayed(const Duration(milliseconds: 100), () {
+                  if (_scrollCtrl.hasClients) {
+                    _scrollCtrl.animateTo(
+                      _scrollCtrl.position.maxScrollExtent,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                    );
+                  }
+                });
+              }
             }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      },
+      onDone: _programarReconexionWebSocket,
+      onError: (_) => _programarReconexionWebSocket(),
+    );
+  }
+
+  void _programarReconexionWebSocket() {
+    if (!mounted) return;
+    _wsRetryTimer?.cancel();
+    _wsRetryTimer = Timer(const Duration(seconds: 3), () {
+      _wsSub?.cancel();
+      _wsChannel?.sink.close();
+      _conectarWebSocket();
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _wsRetryTimer?.cancel();
     _wsSub?.cancel();
     _wsChannel?.sink.close();
     _msgCtrl.dispose();
@@ -354,8 +458,9 @@ class _ChatDetalleState extends State<ChatDetalle> {
 
   Future<void> _enviar() async {
     if (_msgCtrl.text.trim().isEmpty) return;
-    await ApiService.enviarMensaje(widget.matchId, _msgCtrl.text.trim());
+    final contenido = _msgCtrl.text.trim();
     _msgCtrl.clear();
+    await ApiService.enviarMensaje(widget.matchId, contenido);
     _cargar();
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) _focusNode.requestFocus();
@@ -374,7 +479,10 @@ class _ChatDetalleState extends State<ChatDetalle> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Elegí un emoji', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const Text(
+              'Elegí un emoji',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -409,7 +517,10 @@ class _ChatDetalleState extends State<ChatDetalle> {
     await Clipboard.setData(ClipboardData(text: texto));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Mensaje copiado'), duration: Duration(seconds: 1)),
+        const SnackBar(
+          content: Text('Mensaje copiado'),
+          duration: Duration(seconds: 1),
+        ),
       );
     }
   }
@@ -424,9 +535,8 @@ class _ChatDetalleState extends State<ChatDetalle> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo abrir: $url')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('No se pudo abrir: $url')));
       }
     }
   }
@@ -456,13 +566,19 @@ class _ChatDetalleState extends State<ChatDetalle> {
         if (mounted) {
           Navigator.pop(context);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Usuario bloqueado'), backgroundColor: Colors.green),
+            const SnackBar(
+              content: Text('Usuario bloqueado'),
+              backgroundColor: Colors.green,
+            ),
           );
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+            SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: Colors.redAccent,
+            ),
           );
         }
       }
@@ -479,29 +595,35 @@ class _ChatDetalleState extends State<ChatDetalle> {
 
     for (final match in matches) {
       if (match.start > lastIndex) {
-        spans.add(TextSpan(
-          text: texto.substring(lastIndex, match.start),
-          style: TextStyle(color: colorBase),
-        ));
+        spans.add(
+          TextSpan(
+            text: texto.substring(lastIndex, match.start),
+            style: TextStyle(color: colorBase),
+          ),
+        );
       }
       final url = match.group(0)!;
-      spans.add(WidgetSpan(
-        alignment: PlaceholderAlignment.baseline,
-        baseline: TextBaseline.alphabetic,
-        child: _HoverLink(
-          texto: url,
-          color: colorLink,
-          onTap: () => _abrirLink(url),
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: _HoverLink(
+            texto: url,
+            color: colorLink,
+            onTap: () => _abrirLink(url),
+          ),
         ),
-      ));
+      );
       lastIndex = match.end;
     }
 
     if (lastIndex < texto.length) {
-      spans.add(TextSpan(
-        text: texto.substring(lastIndex),
-        style: TextStyle(color: colorBase),
-      ));
+      spans.add(
+        TextSpan(
+          text: texto.substring(lastIndex),
+          style: TextStyle(color: colorBase),
+        ),
+      );
     }
 
     return spans;
@@ -591,17 +713,23 @@ class _ChatDetalleState extends State<ChatDetalle> {
                 itemCount: _mensajes.length,
                 itemBuilder: (context, i) {
                   final m = _mensajes[i];
-                  final esMio = _miId != null &&
+                  final esMio =
+                      _miId != null &&
                       m['de_usuario_id'].toString() == _miId.toString();
                   final contenido = m['contenido'] ?? '';
 
                   return Align(
-                    alignment: esMio ? Alignment.centerRight : Alignment.centerLeft,
+                    alignment: esMio
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                     child: GestureDetector(
                       onLongPress: () => _copiarMensaje(contenido),
                       child: Container(
                         margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                         decoration: BoxDecoration(
                           color: esMio ? const Color(0xFFFF8A8A) : Colors.white,
                           borderRadius: BorderRadius.only(
@@ -668,7 +796,10 @@ class _ChatDetalleState extends State<ChatDetalle> {
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.emoji_emotions_outlined, color: Color(0xFFFF8A8A)),
+                  icon: const Icon(
+                    Icons.emoji_emotions_outlined,
+                    color: Color(0xFFFF8A8A),
+                  ),
                   onPressed: _mostrarEmojis,
                   style: IconButton.styleFrom(
                     backgroundColor: const Color(0xFFFFF0F2),
@@ -688,7 +819,10 @@ class _ChatDetalleState extends State<ChatDetalle> {
                       ),
                       filled: true,
                       fillColor: Colors.grey.shade100,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
                     ),
                   ),
                 ),

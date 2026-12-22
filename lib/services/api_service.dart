@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -265,14 +264,10 @@ class ApiService {
   }
 
   // BLOQUEOS
-
   static Future<void> bloquearUsuario(int usuarioId) async {
     final res = await http.post(
-      Uri.parse('$baseUrl/bloqueos'),
+      Uri.parse('$baseUrl/bloqueos/$usuarioId'),
       headers: await _headers(),
-      body: jsonEncode({
-        'usuario_id': usuarioId,
-      }),
     );
 
     if (res.statusCode != 200 && res.statusCode != 201) {
