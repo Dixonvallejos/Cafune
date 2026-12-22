@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -801,6 +802,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
     final ubicacionCtrl = TextEditingController(
       text: _perfil!['ubicacion_texto'] ?? '',
     );
+    double? latitud = double.tryParse(_perfil!['latitud']?.toString() ?? '');
+    double? longitud = double.tryParse(_perfil!['longitud']?.toString() ?? '');
     String? genero = _perfil!['genero'];
     String? orientacion = _perfil!['orientacion'];
     String? busca = _perfil!['busca'];
@@ -869,7 +872,64 @@ class _PerfilScreenState extends State<PerfilScreen> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: ubicacionCtrl,
+                  onChanged: (_) {
+                    latitud = null;
+                    longitud = null;
+                    setStateDialog(() {});
+                  },
                   decoration: const InputDecoration(labelText: 'Ubicación'),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      try {
+                        var permission = await Geolocator.checkPermission();
+                        if (permission == LocationPermission.denied) {
+                          permission = await Geolocator.requestPermission();
+                        }
+                        if (permission == LocationPermission.denied ||
+                            permission == LocationPermission.deniedForever) {
+                          throw Exception('Permiso de ubicación denegado');
+                        }
+
+                        final position = await Geolocator.getCurrentPosition(
+                          locationSettings: const LocationSettings(
+                            accuracy: LocationAccuracy.high,
+                            timeLimit: Duration(seconds: 10),
+                          ),
+                        );
+                        setStateDialog(() {
+                          latitud = position.latitude;
+                          longitud = position.longitude;
+                        });
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('No se pudo obtener ubicación: $e'),
+                              backgroundColor: Colors.redAccent,
+                            ),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.my_location),
+                    label: Text(
+                      latitud != null && longitud != null
+                          ? 'Actualizar ubicación GPS'
+                          : 'Usar ubicación GPS',
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    latitud != null && longitud != null
+                        ? 'Coordenadas listas para buscar por distancia'
+                        : 'Opcional: sin GPS, priorizaremos intereses',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 const Align(
@@ -1009,6 +1069,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
           'nombre': nombreCtrl.text.trim(),
           'biografia': bioCtrl.text.trim(),
           'ubicacion_texto': ubicacionCtrl.text.trim(),
+          'latitud': latitud,
+          'longitud': longitud,
           'genero': genero,
           'orientacion': orientacion,
           'busca': busca,
@@ -1352,8 +1414,49 @@ class _PerfilScreenState extends State<PerfilScreen> {
 // ─────────────────────────────────────────────
 // AJUSTES
 // ─────────────────────────────────────────────
-class AjustesScreen extends StatelessWidget {
+class AjustesScreen extends StatefulWidget {
   const AjustesScreen({super.key});
+
+  @override
+  State<AjustesScreen> createState() => _AjustesScreenState();
+}
+
+class _AjustesScreenState extends State<AjustesScreen> {
+  int _radioBusquedaKm = ApiService.radioBusquedaPredeterminadoKm;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarRadioBusqueda();
+  }
+
+  Future<void> _cargarRadioBusqueda() async {
+    try {
+      final radio = await ApiService.cargarRadioBusquedaKm();
+      if (mounted) setState(() => _radioBusquedaKm = radio);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al cargar distancia: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _guardarRadioBusqueda(double radio) async {
+    final radioKm = radio.round();
+    setState(() => _radioBusquedaKm = radioKm);
+    try {
+      await ApiService.guardarRadioBusquedaKm(radioKm);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al guardar distancia: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -1367,6 +1470,51 @@ class AjustesScreen extends StatelessWidget {
               style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 24),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.location_on_outlined),
+                        SizedBox(width: 8),
+                        Text(
+                          'Distancia para conocer personas',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Hasta $_radioBusquedaKm km de distancia',
+                      style: TextStyle(color: Colors.grey.shade700),
+                    ),
+                    Slider(
+                      value: _radioBusquedaKm.toDouble(),
+                      min: 5,
+                      max: 500,
+                      divisions: 99,
+                      label: '$_radioBusquedaKm km',
+                      onChanged: (radio) {
+                        setState(() => _radioBusquedaKm = radio.round());
+                      },
+                      onChangeEnd: _guardarRadioBusqueda,
+                    ),
+                    Text(
+                      'El radio se guardará en este dispositivo. El filtrado '
+                      'por distancia se activará al conectar el servidor.',
+                      style: TextStyle(
+                        color: Colors.grey.shade600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             ListTile(
               leading: const Icon(Icons.logout, color: Colors.red),
               title: const Text('Cerrar sesión'),

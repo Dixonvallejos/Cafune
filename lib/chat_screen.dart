@@ -18,10 +18,13 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   List<dynamic> _matches = [];
   bool _cargando = true;
+  String? _errorCarga;
   Timer? _timer;
   Timer? _wsRetryTimer;
   WebSocketChannel? _wsChannel;
   StreamSubscription<dynamic>? _wsSub;
+  final Set<int> _usuariosBloqueados = {};
+  bool _bloqueadosCargados = false;
 
   static const String _fotoDefault =
       'http://192.168.59.200:3000/uploads/fotos/perfil_sin_foto.png';
@@ -72,17 +75,42 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  Future<void> _cargar() async {
+  Future<void> _cargar({bool refrescarBloqueados = false}) async {
     try {
       final data = await ApiService.obtenerMatches();
+      if (!_bloqueadosCargados || refrescarBloqueados) {
+        final bloqueados = await ApiService.obtenerBloqueados();
+        _usuariosBloqueados
+          ..clear()
+          ..addAll(
+            bloqueados
+                .map(
+                  (b) => int.tryParse((b['id'] ?? b['usuario_id']).toString()),
+                )
+                .whereType<int>(),
+          );
+        _bloqueadosCargados = true;
+      }
       if (mounted) {
         setState(() {
-          _matches = data;
+          _matches = data.where((match) {
+            final usuarioId = int.tryParse(
+              (match['usuario_id'] ?? match['id']).toString(),
+            );
+            return usuarioId == null ||
+                !_usuariosBloqueados.contains(usuarioId);
+          }).toList();
           _cargando = false;
+          _errorCarga = null;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _cargando = false);
+      if (mounted) {
+        setState(() {
+          _cargando = false;
+          _errorCarga = e.toString();
+        });
+      }
     }
   }
 
@@ -110,7 +138,18 @@ class _ChatScreenState extends State<ChatScreen> {
     if (confirmar == true) {
       try {
         await ApiService.bloquearUsuario(usuarioId);
-        _cargar();
+        _usuariosBloqueados.add(usuarioId);
+        if (mounted) {
+          setState(() {
+            _matches.removeWhere(
+              (match) =>
+                  int.tryParse(
+                    (match['usuario_id'] ?? match['id']).toString(),
+                  ) ==
+                  usuarioId,
+            );
+          });
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -135,6 +174,30 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     if (_cargando) return const Center(child: CircularProgressIndicator());
+    if (_errorCarga != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('No se pudieron cargar tus chats.'),
+              const SizedBox(height: 8),
+              Text(
+                _errorCarga!,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () => _cargar(refrescarBloqueados: true),
+                child: const Text('Reintentar'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (_matches.isEmpty) {
       return Center(
         child: Column(
@@ -276,7 +339,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ),
                   );
-                  _cargar();
+                  _cargar(refrescarBloqueados: true);
                 },
               ),
             );

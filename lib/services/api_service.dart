@@ -1,10 +1,13 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 class ApiService {
   static const String baseUrl = 'http://192.168.59.200:3000/api';
+  static const String _radioBusquedaKey = 'radioBusquedaKm';
+  static const int radioBusquedaPredeterminadoKm = 50;
 
   static String? _token;
   static int? _usuarioId;
@@ -33,6 +36,23 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     _usuarioId = prefs.getInt('usuarioId');
     return _usuarioId;
+  }
+
+  static Future<int> cargarRadioBusquedaKm() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_radioBusquedaKey) ?? radioBusquedaPredeterminadoKm;
+  }
+
+  static Future<void> guardarRadioBusquedaKm(int radioKm) async {
+    if (radioKm < 5 || radioKm > 500) {
+      throw ArgumentError.value(
+        radioKm,
+        'radioKm',
+        'Debe estar entre 5 y 500 km',
+      );
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_radioBusquedaKey, radioKm);
   }
 
   static Future<void> cerrarSesion() async {
@@ -133,7 +153,8 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> actualizarPerfil(
-      Map<String, dynamic> datos) async {
+    Map<String, dynamic> datos,
+  ) async {
     final res = await http.put(
       Uri.parse('$baseUrl/perfil'),
       headers: await _headers(),
@@ -144,7 +165,8 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> obtenerPerfilPublico(
-      int usuarioId) async {
+    int usuarioId,
+  ) async {
     final res = await http.get(
       Uri.parse('$baseUrl/perfil/$usuarioId'),
       headers: await _headers(),
@@ -184,14 +206,14 @@ class ApiService {
 
   // CANDIDATOS
   static Future<List<dynamic>> obtenerCandidatos() async {
-    final res = await http.get(
-      Uri.parse('$baseUrl/candidatos'),
-      headers: await _headers(),
-    );
+    final radioKm = await cargarRadioBusquedaKm();
+    final uri = Uri.parse('$baseUrl/candidatos')
+        .replace(queryParameters: {'radioKm': radioKm.toString()});
+    final res = await http.get(uri, headers: await _headers());
     if (res.statusCode == 200) {
       return jsonDecode(res.body)['candidatos'] ?? [];
     }
-    throw Exception('Error al obtener candidatos');
+    throw Exception('Error al obtener candidatos: ${res.body}');
   }
 
   // LIKES
@@ -253,7 +275,9 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> enviarMensaje(
-      int matchId, String contenido) async {
+    int matchId,
+    String contenido,
+  ) async {
     final res = await http.post(
       Uri.parse('$baseUrl/chat/$matchId/mensajes'),
       headers: await _headers(),

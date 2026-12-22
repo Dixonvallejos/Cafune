@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'services/api_service.dart';
 
 class ConoceScreen extends StatefulWidget {
@@ -36,9 +37,8 @@ class _ConoceScreenState extends State<ConoceScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _cargando = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
@@ -47,7 +47,9 @@ class _ConoceScreenState extends State<ConoceScreen> {
     if (_indiceActual >= _candidatos.length) return;
     final candidato = _candidatos[_indiceActual];
     try {
-      final res = await ApiService.darLike(int.parse(candidato['id'].toString()));
+      final res = await ApiService.darLike(
+        int.parse(candidato['id'].toString()),
+      );
       if (res['es_match'] == true && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -63,7 +65,10 @@ class _ConoceScreenState extends State<ConoceScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
     }
@@ -98,13 +103,19 @@ class _ConoceScreenState extends State<ConoceScreen> {
         if (mounted) {
           setState(() => _indiceActual++);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Usuario bloqueado'), backgroundColor: Colors.green),
+            const SnackBar(
+              content: Text('Usuario bloqueado'),
+              backgroundColor: Colors.green,
+            ),
           );
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
+            SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: Colors.redAccent,
+            ),
           );
         }
       }
@@ -113,10 +124,14 @@ class _ConoceScreenState extends State<ConoceScreen> {
 
   String _simboloGenero(String? genero) {
     switch (genero) {
-      case 'Hombre': return '♂';
-      case 'Mujer': return '♀';
-      case 'No binario': return '⚧';
-      default: return '○';
+      case 'Hombre':
+        return '♂';
+      case 'Mujer':
+        return '♀';
+      case 'No binario':
+        return '⚧';
+      default:
+        return '○';
     }
   }
 
@@ -160,14 +175,21 @@ class _ConoceScreenState extends State<ConoceScreen> {
                   style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFF8A8A).withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.favorite, color: Color(0xFFFF8A8A), size: 18),
+                      const Icon(
+                        Icons.favorite,
+                        color: Color(0xFFFF8A8A),
+                        size: 18,
+                      ),
                       const SizedBox(width: 6),
                       Text(
                         '$_corazones',
@@ -219,6 +241,7 @@ class _ConoceScreenState extends State<ConoceScreen> {
     final interesesEnComun = u['intereses_en_comun'] != null
         ? int.tryParse(u['intereses_en_comun'].toString()) ?? 0
         : 0;
+    final distanciaKm = num.tryParse(u['distancia_km']?.toString() ?? '');
     final simbolo = _simboloGenero(u['genero']);
     final fotos = (u['fotos'] as List?) ?? [];
 
@@ -256,14 +279,19 @@ class _ConoceScreenState extends State<ConoceScreen> {
                     top: 12,
                     right: 12,
                     child: GestureDetector(
-                      onTap: () => _bloquearUsuario(int.parse(u['id'].toString())),
+                      onTap: () =>
+                          _bloquearUsuario(int.parse(u['id'].toString())),
                       child: Container(
                         padding: const EdgeInsets.all(8),
                         decoration: const BoxDecoration(
                           color: Colors.black54,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(Icons.block, color: Colors.white, size: 18),
+                        child: const Icon(
+                          Icons.block,
+                          color: Colors.white,
+                          size: 18,
+                        ),
                       ),
                     ),
                   ),
@@ -280,7 +308,10 @@ class _ConoceScreenState extends State<ConoceScreen> {
                       children: [
                         Text(
                           '$simbolo ${u['nombre'] ?? 'Sin nombre'}',
-                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                          style: const TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         if (u['edad'] != null)
@@ -298,11 +329,38 @@ class _ConoceScreenState extends State<ConoceScreen> {
                       const SizedBox(height: 6),
                       Row(
                         children: [
-                          Icon(Icons.location_on, size: 16, color: Colors.grey.shade600),
+                          Icon(
+                            Icons.location_on,
+                            size: 16,
+                            color: Colors.grey.shade600,
+                          ),
                           const SizedBox(width: 4),
                           Text(
                             '${u['ubicacion_texto']}',
-                            style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+                            style: TextStyle(
+                              color: Colors.grey.shade600,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (distanciaKm != null) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.near_me_outlined,
+                            size: 16,
+                            color: Colors.grey.shade600,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${distanciaKm.round()} km de distancia',
+                            style: TextStyle(
+                              color: Colors.grey.shade600,
+                              fontSize: 14,
+                            ),
                           ),
                         ],
                       ),
@@ -313,17 +371,24 @@ class _ConoceScreenState extends State<ConoceScreen> {
                       runSpacing: 6,
                       children: [
                         if (u['genero'] != null) _chipInfo('${u['genero']}'),
-                        if (u['orientacion'] != null) _chipInfo('${u['orientacion']}'),
-                        if (u['intencion'] != null) _chipInfo('${u['intencion']}'),
-                        if (u['estado_civil'] != null) _chipInfo('${u['estado_civil']}'),
+                        if (u['orientacion'] != null)
+                          _chipInfo('${u['orientacion']}'),
+                        if (u['intencion'] != null)
+                          _chipInfo('${u['intencion']}'),
+                        if (u['estado_civil'] != null)
+                          _chipInfo('${u['estado_civil']}'),
                       ],
                     ),
                     if (interesesEnComun > 0) ...[
                       const SizedBox(height: 12),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFF8A8A).withValues(alpha: 0.15),
+                          color: const Color(0xFFFF8A8A)
+                              .withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(color: const Color(0xFFFF8A8A)),
                         ),
@@ -337,15 +402,31 @@ class _ConoceScreenState extends State<ConoceScreen> {
                         ),
                       ),
                     ],
-                    if (u['biografia'] != null && u['biografia'].toString().isNotEmpty) ...[
+                    if (u['biografia'] != null &&
+                        u['biografia'].toString().isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      const Text('Sobre mí', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      const Text(
+                        'Sobre mí',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
                       const SizedBox(height: 6),
-                      Text('${u['biografia']}', style: const TextStyle(fontSize: 14, height: 1.4)),
+                      Text(
+                        '${u['biografia']}',
+                        style: const TextStyle(fontSize: 14, height: 1.4),
+                      ),
                     ],
                     if (intereses.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      const Text('Intereses', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      const Text(
+                        'Intereses',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
@@ -354,32 +435,46 @@ class _ConoceScreenState extends State<ConoceScreen> {
                           final nombre = i['nombre'] ?? '';
                           final icono = i['icono'] ?? '';
                           return Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(16),
                             ),
-                            child: Text('$icono $nombre', style: const TextStyle(fontSize: 13)),
+                            child: Text(
+                              '$icono $nombre',
+                              style: const TextStyle(fontSize: 13),
+                            ),
                           );
                         }).toList(),
                       ),
                     ],
                     if (fotos.length > 1) ...[
                       const SizedBox(height: 16),
-                      const Text('Fotos', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      const Text(
+                        'Fotos',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
                       const SizedBox(height: 8),
                       GridView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          crossAxisSpacing: 8,
-                          mainAxisSpacing: 8,
-                          childAspectRatio: 1.0,
-                        ),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 3,
+                              crossAxisSpacing: 8,
+                              mainAxisSpacing: 8,
+                              childAspectRatio: 1.0,
+                            ),
                         itemCount: fotos.length,
                         itemBuilder: (context, i) {
-                          final url = 'http://192.168.59.200:3000${fotos[i]['url']}';
+                          final url =
+                              'http://192.168.59.200:3000${fotos[i]['url']}';
                           return GestureDetector(
                             onTap: () => _verFotoGrande(url),
                             child: ClipRRect(
@@ -407,7 +502,10 @@ class _ConoceScreenState extends State<ConoceScreen> {
         color: Colors.grey.shade100,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Text(texto, style: const TextStyle(fontSize: 12, color: Colors.black87)),
+      child: Text(
+        texto,
+        style: const TextStyle(fontSize: 12, color: Colors.black87),
+      ),
     );
   }
 
@@ -418,9 +516,15 @@ class _ConoceScreenState extends State<ConoceScreen> {
         children: [
           Icon(Icons.people_outline, size: 80, color: Colors.grey),
           SizedBox(height: 16),
-          Text('No hay más personas cerca', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          Text(
+            'No hay más personas cerca',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
           SizedBox(height: 8),
-          Text('Vuelve más tarde para ver nuevos perfiles', style: TextStyle(color: Colors.grey)),
+          Text(
+            'Vuelve más tarde para ver nuevos perfiles',
+            style: TextStyle(color: Colors.grey),
+          ),
         ],
       ),
     );
